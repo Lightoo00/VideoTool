@@ -140,8 +140,22 @@ fun smartPlan(s: SrcInfo, ow: Int, oh: Int, durS: Float, hevc: Boolean, weak: Bo
     return Plan(th, vb.toInt(), note)
 }
 
-fun saveOutput(ctx: Context, file: File, mime: String, isVideo: Boolean, ext: String): Boolean {
-    val name = "VT_${System.currentTimeMillis()}.$ext"
+fun saveOutput(
+    ctx: Context,
+    file: File,
+    mime: String,
+    isVideo: Boolean,
+    ext: String,
+    customName: String? = null,
+): Boolean {
+    val safeBase = customName.orEmpty()
+        .substringBeforeLast('.', customName.orEmpty())
+        .replace(Regex("[^\\p{L}\\p{N}_ -]"), "_")
+        .trim()
+        .replace(Regex("\\s+"), "_")
+        .take(48)
+        .ifBlank { "VideoTool_${System.currentTimeMillis()}" }
+    val name = "$safeBase.$ext"
     val dirType = if (isVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_MUSIC
     if (Build.VERSION.SDK_INT >= 29) {
         val values = ContentValues().apply {

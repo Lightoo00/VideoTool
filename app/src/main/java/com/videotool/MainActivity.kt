@@ -7,6 +7,12 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Typeface
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.content.res.ColorStateList
+import android.provider.OpenableColumns
+import android.view.Gravity
+import android.widget.ImageView
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -79,6 +85,7 @@ class MainActivity : Activity() {
 
     private lateinit var videoView: VideoView
     private lateinit var infoText: TextView
+    private lateinit var nameInput: EditText
     private lateinit var summaryText: TextView
     private lateinit var statusText: TextView
     private lateinit var progress: ProgressBar
@@ -96,20 +103,50 @@ class MainActivity : Activity() {
     private lateinit var endCtl: TimeCtl
 
     // ------------------------------------------------------------------ UI helpers
+    private val bg = Color.rgb(10, 16, 31)
+    private val panel = Color.rgb(20, 30, 51)
+    private val panelSoft = Color.rgb(27, 40, 66)
+    private val accent = Color.rgb(48, 137, 255)
+    private val ink = Color.rgb(238, 244, 255)
+    private val muted = Color.rgb(160, 177, 204)
+
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    private fun rounded(color: Int, radius: Int = 18) = GradientDrawable().apply {
+        setColor(color)
+        cornerRadius = dp(radius).toFloat()
+    }
+
+    private fun gradient() = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+        intArrayOf(Color.rgb(18, 91, 190), Color.rgb(66, 77, 220))).apply {
+        cornerRadius = dp(18).toFloat()
+    }
 
     private fun vbox() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
     private fun tv(t: String, size: Float = 14f, bold: Boolean = false) = TextView(this).apply {
         text = t
         textSize = size
+        setTextColor(if (size <= 13f) muted else ink)
         if (bold) setTypeface(typeface, Typeface.BOLD)
-        setPadding(0, dp(10), 0, dp(4))
+        setPadding(0, dp(10), 0, dp(5))
+        setLineSpacing(dp(2).toFloat(), 1f)
     }
 
     private fun btn(t: String, onClick: () -> Unit) = Button(this).apply {
         text = t
+        textSize = 15f
+        isAllCaps = false
+        setTextColor(Color.WHITE)
+        background = gradient()
+        minHeight = dp(52)
+        setPadding(dp(16), dp(8), dp(16), dp(8))
+        elevation = dp(2).toFloat()
         setOnClickListener { onClick() }
+    }
+
+    private fun addGap(parent: LinearLayout, height: Int = 10) {
+        parent.addView(View(this), LinearLayout.LayoutParams(1, dp(height)))
     }
 
     private fun toast(m: String) = Toast.makeText(this, m, Toast.LENGTH_LONG).show()
@@ -123,7 +160,14 @@ class MainActivity : Activity() {
 
         init {
             labels.forEachIndexed { i, l ->
-                rg.addView(RadioButton(this@MainActivity).apply { id = ids[i]; text = l })
+                rg.addView(RadioButton(this@MainActivity).apply {
+                    id = ids[i]
+                    text = l
+                    textSize = 13f
+                    setTextColor(ink)
+                    buttonTintList = ColorStateList.valueOf(accent)
+                    setPadding(dp(7), dp(6), dp(10), dp(6))
+                })
             }
             rg.check(ids[initial])
             rg.setOnCheckedChangeListener { _, id -> onSel(ids.indexOf(id)) }
@@ -135,8 +179,15 @@ class MainActivity : Activity() {
 
     private inner class TimeCtl(val title: String, val isStart: Boolean) {
         val root = vbox()
-        val label = TextView(this@MainActivity)
-        val seek = SeekBar(this@MainActivity)
+        val label = TextView(this@MainActivity).apply {
+            setTextColor(ink)
+            textSize = 14f
+            setTypeface(typeface, Typeface.BOLD)
+        }
+        val seek = SeekBar(this@MainActivity).apply {
+            progressTintList = ColorStateList.valueOf(accent)
+            thumbTintList = ColorStateList.valueOf(accent)
+        }
 
         init {
             root.addView(label)
@@ -144,7 +195,10 @@ class MainActivity : Activity() {
             val row = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL }
             fun small(t: String, d: Long?) = Button(this@MainActivity).apply {
                 text = t
-                textSize = 12f
+                textSize = 11f
+                isAllCaps = false
+                setTextColor(ink)
+                background = rounded(panelSoft, 10)
                 minWidth = 0
                 minimumWidth = 0
                 setPadding(dp(4), 0, dp(4), 0)
@@ -190,28 +244,97 @@ class MainActivity : Activity() {
     // ------------------------------------------------------------------ lifecycle
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val root = vbox().apply { setPadding(dp(16), dp(28), dp(16), dp(28)) }
-        setContentView(ScrollView(this).apply { addView(root) })
+        window.statusBarColor = bg
+        window.navigationBarColor = bg
+        if (Build.VERSION.SDK_INT >= 23) {
+            window.decorView.systemUiVisibility = 0
+        }
 
-        root.addView(tv("Video Tool", 22f, true))
-        root.addView(btn("اختر فيديو أو ملف صوت") { pick() })
+        val root = vbox().apply {
+            setPadding(dp(18), dp(20), dp(18), dp(28))
+            setBackgroundColor(bg)
+        }
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(bg)
+            isFillViewport = true
+            clipToPadding = false
+            addView(root)
+        }
+        setContentView(scroll)
 
-        mediaBox = vbox().apply { visibility = View.GONE }
-        root.addView(mediaBox)
+        // Branded header
+        val hero = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = gradient()
+            setPadding(dp(16), dp(18), dp(16), dp(18))
+        }
+        val logo = ImageView(this).apply {
+            setImageResource(com.videotool.R.mipmap.ic_launcher)
+            contentDescription = "VideoTool app icon"
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }
+        hero.addView(logo, LinearLayout.LayoutParams(dp(66), dp(66)))
+        val brandText = vbox().apply { setPadding(dp(13), 0, 0, 0) }
+        brandText.addView(TextView(this).apply {
+            text = "VideoTool"
+            textSize = 25f
+            setTextColor(Color.WHITE)
+            setTypeface(typeface, Typeface.BOLD)
+        })
+        brandText.addView(TextView(this).apply {
+            text = "قص • ضغط • تحويل • تحسين"
+            textSize = 13f
+            setTextColor(Color.rgb(220, 234, 255))
+        })
+        hero.addView(brandText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        root.addView(hero)
+        addGap(root, 14)
+        root.addView(tv("أدوات الفيديو والصوت", 18f, true))
+        root.addView(tv("اختر ملفاً وخصص النتيجة قبل بدء المعالجة.", 13f))
+        addGap(root, 8)
+        root.addView(btn("＋   اختر فيديو أو ملف صوت") { pick() })
 
-        videoView = VideoView(this)
-        mediaBox.addView(videoView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(200)))
-        mediaBox.addView(btn("تشغيل / إيقاف المعاينة") {
+        mediaBox = vbox().apply {
+            visibility = View.GONE
+            background = rounded(panel, 22)
+            setPadding(dp(15), dp(10), dp(15), dp(18))
+        }
+        val mediaParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        mediaParams.topMargin = dp(16)
+        root.addView(mediaBox, mediaParams)
+
+        videoView = VideoView(this).apply {
+            setBackgroundColor(Color.BLACK)
+        }
+        mediaBox.addView(videoView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(210)))
+        addGap(mediaBox, 4)
+        mediaBox.addView(btn("▶   تشغيل / إيقاف المعاينة") {
             if (!busy) { if (videoView.isPlaying) videoView.pause() else videoView.start() }
         })
         infoText = tv("", 13f)
+        infoText.background = rounded(panelSoft, 14)
+        infoText.setPadding(dp(12), dp(11), dp(12), dp(11))
         mediaBox.addView(infoText)
 
-        mediaBox.addView(tv("نوع الناتج", 15f, true))
-        typeChips = Chips(listOf("فيديو MP4", "صوت M4A (AAC)", "صوت WAV"), 0) { outType = it; refreshUi() }
+        mediaBox.addView(tv("اسم الملف الناتج", 15f, true))
+        nameInput = EditText(this).apply {
+            hint = "مثال: video_edited"
+            setHintTextColor(muted)
+            setTextColor(ink)
+            textSize = 14f
+            singleLine = true
+            inputType = InputType.TYPE_CLASS_TEXT
+            background = rounded(panelSoft, 12)
+            setPadding(dp(13), dp(10), dp(13), dp(10))
+        }
+        mediaBox.addView(nameInput, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(50)))
+
+        mediaBox.addView(tv("صيغة التصدير", 15f, true))
+        typeChips = Chips(listOf("فيديو MP4", "صوت M4A", "صوت WAV"), 0) { outType = it; refreshUi() }
         mediaBox.addView(typeChips.view)
 
-        mediaBox.addView(tv("القص (دقة 0.1 ثانية)", 15f, true))
+        mediaBox.addView(tv("تحديد المقطع", 15f, true))
         startCtl = TimeCtl("البداية", true)
         endCtl = TimeCtl("النهاية", false)
         mediaBox.addView(startCtl.root)
@@ -221,21 +344,27 @@ class MainActivity : Activity() {
         gVideo = vbox()
         mediaBox.addView(gVideo)
         gVideo.addView(CheckBox(this).apply {
-            text = "قص سريع بدون إعادة ترميز (فوري وبلا فقد جودة، القص تقريبي)"
+            text = "قص سريع بدون إعادة ترميز (يحافظ على الجودة)"
+            setTextColor(ink)
+            buttonTintList = ColorStateList.valueOf(accent)
             setOnCheckedChangeListener { _, c -> fast = c; refreshUi() }
         })
 
         gNormal = vbox()
         gVideo.addView(gNormal)
-        gNormal.addView(tv("الكروب", 15f, true))
+        gNormal.addView(tv("نسبة الأبعاد", 15f, true))
         gNormal.addView(Chips(cropOpts.map { it.label }, 0) { cropIdx = it; updateSummary() }.view)
 
-        gNormal.addView(tv("الضغط", 15f, true))
+        gNormal.addView(tv("طريقة الضغط", 15f, true))
         gNormal.addView(Chips(listOf("ذكي تلقائي", "حجم مستهدف", "يدوي"), 0) { planMode = it; refreshUi() }.view)
 
         gTarget = vbox()
         gTarget.addView(EditText(this).apply {
             hint = "الحجم المطلوب بالميجابايت"
+            setHintTextColor(muted)
+            setTextColor(ink)
+            background = rounded(panelSoft, 12)
+            setPadding(dp(13), dp(8), dp(13), dp(8))
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
             setText("25")
             addTextChangedListener(object : TextWatcher {
@@ -250,21 +379,21 @@ class MainActivity : Activity() {
         gNormal.addView(gTarget)
 
         gManual = vbox()
-        gManual.addView(tv("الدقة"))
+        gManual.addView(tv("الدقة", 14f, true))
         gManual.addView(Chips(manualResLabels, 0) { manualRes = it; updateSummary() }.view)
-        gManual.addView(tv("معدل البت"))
+        gManual.addView(tv("معدل البت", 14f, true))
         gManual.addView(Chips(manualBrLabels, 1) { manualBr = it; updateSummary() }.view)
         gNormal.addView(gManual)
 
         if (hevcOk) {
-            gNormal.addView(tv("الترميز", 15f, true))
-            gNormal.addView(Chips(listOf("H.264 (متوافق مع الكل)", "H.265 (أصغر حجماً)"), 0) {
+            gNormal.addView(tv("ترميز الفيديو", 15f, true))
+            gNormal.addView(Chips(listOf("H.264 متوافق", "H.265 أصغر"), 0) {
                 hevc = it == 1
                 updateSummary()
             }.view)
         }
 
-        gNormal.addView(tv("تحسين الفيديو (إزالة تشويش + حدة + ألوان)", 15f, true))
+        gNormal.addView(tv("تحسين الصورة", 15f, true))
         gNormal.addView(Chips(listOf("بدون", "خفيف", "قوي"), 0) { enhance = it; updateSummary() }.view)
 
         // ---- audio options
@@ -277,26 +406,36 @@ class MainActivity : Activity() {
         mediaBox.addView(gM4a)
 
         cleanBox = CheckBox(this).apply {
-            text = "تنظيف الصوت (إزالة الهمهمة والضوضاء الخفيفة)"
+            text = "تنظيف الصوت (تقليل الهمهمة والضوضاء الخفيفة)"
+            setTextColor(ink)
+            buttonTintList = ColorStateList.valueOf(accent)
             setOnCheckedChangeListener { _, c -> audioClean = c }
         }
         mediaBox.addView(cleanBox)
 
         summaryText = tv("", 13f)
+        summaryText.background = rounded(panelSoft, 14)
+        summaryText.setPadding(dp(12), dp(12), dp(12), dp(12))
         mediaBox.addView(summaryText)
 
         startBtn = btn("ابدأ المعالجة") { startExport() }
-        mediaBox.addView(startBtn)
+        val startParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        startParams.topMargin = dp(14)
+        mediaBox.addView(startBtn, startParams)
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
+            progressTintList = ColorStateList.valueOf(accent)
             visibility = View.GONE
         }
         mediaBox.addView(progress)
-        cancelBtn = btn("إلغاء") { cancelExport() }.apply { visibility = View.GONE }
+        cancelBtn = btn("إلغاء المعالجة") { cancelExport() }.apply {
+            visibility = View.GONE
+            background = rounded(Color.rgb(155, 55, 70), 14)
+        }
         mediaBox.addView(cancelBtn)
-        statusText = tv("", 14f)
+        statusText = tv("", 14f, true)
         mediaBox.addView(statusText)
-        mediaBox.addView(tv("ملاحظة: أبقِ التطبيق مفتوحاً أثناء المعالجة.", 12f))
+        mediaBox.addView(tv("تبقى الملفات محفوظة في مجلد VideoTool داخل Movies أو Music.", 12f))
     }
 
     override fun onDestroy() {
@@ -323,6 +462,16 @@ class MainActivity : Activity() {
         if (requestCode == 1 && resultCode == RESULT_OK) data?.data?.let { load(it) }
     }
 
+    private fun displayName(u: Uri): String {
+        var name = "VideoTool_export"
+        try {
+            contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) name = c.getString(0) ?: name
+            }
+        } catch (_: Exception) { }
+        return name
+    }
+
     private fun load(u: Uri) {
         val s = probe(this, u)
         if (s == null || s.durMs < 1000) {
@@ -331,6 +480,8 @@ class MainActivity : Activity() {
         }
         uri = u
         src = s
+        val originalName = displayName(u)
+        nameInput.setText(originalName.substringBeforeLast('.', originalName).take(48))
         startMs = 0L
         endMs = s.durMs
         mediaBox.visibility = View.VISIBLE
@@ -562,8 +713,9 @@ class MainActivity : Activity() {
 
     private fun finishOk(out: File, ext: String, mime: String, isVideo: Boolean) {
         ui.post { status("جاري الحفظ في المعرض...") }
+        val customName = nameInput.text?.toString()
         Thread {
-            val ok = try { saveOutput(this, out, mime, isVideo, ext) } catch (e: Exception) { false }
+            val ok = try { saveOutput(this, out, mime, isVideo, ext, customName) } catch (e: Exception) { false }
             val size = out.length()
             out.delete()
             val orig = src?.sizeBytes ?: 0L
