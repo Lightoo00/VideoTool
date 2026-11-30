@@ -1,0 +1,10 @@
+# Local Android/Gradle files
+.gradle/
+local.properties
+build/
+**/build/
+*.jks
+*.keystore
+*.p12
+*.pfx
+.DS_Store
