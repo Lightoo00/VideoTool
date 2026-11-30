@@ -285,7 +285,7 @@ class MainActivity : Activity() {
         summaryText = tv("", 13f)
         mediaBox.addView(summaryText)
 
-        startBtn = btn("ابدأ المعالجة") { onStart() }
+        startBtn = btn("ابدأ المعالجة") { startExport() }
         mediaBox.addView(startBtn)
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
@@ -411,7 +411,7 @@ class MainActivity : Activity() {
     }
 
     // ------------------------------------------------------------------ export
-    private fun onStart() {
+    private fun startExport() {
         val s = src ?: return
         if (busy) return
         if (Build.VERSION.SDK_INT in 23..28 &&
