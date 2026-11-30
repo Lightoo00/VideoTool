@@ -17,6 +17,7 @@ import android.content.res.ColorStateList
 import android.provider.OpenableColumns
 import android.view.Gravity
 import android.widget.ImageView
+import android.widget.FrameLayout
 import android.os.Bundle
 import android.os.Handler
 import android.os.Environment
@@ -99,6 +100,9 @@ class MainActivity : Activity() {
     private var activeTool = "trim"
     private var pendingInstallUri: Uri? = null
     private var updateDownloadId: Long = -1L
+    private var requiredUpdateUrl: String? = null
+    private var updatePromptShowing = false
+    private var startupOverlay: View? = null
     private lateinit var infoText: TextView
     private lateinit var nameInput: EditText
     private lateinit var summaryText: TextView
@@ -497,6 +501,7 @@ class MainActivity : Activity() {
         statusText = tv("", 14f, true)
         mediaBox.addView(statusText)
         mediaBox.addView(tv("تبقى الملفات محفوظة في مجلد VideoTool داخل Movies أو Music.", 12f))
+        showLightooSplash()
         registerUpdateReceiver()
         checkForUpdates()
     }
@@ -507,8 +512,11 @@ class MainActivity : Activity() {
             if (Build.VERSION.SDK_INT < 26 || packageManager.canRequestPackageInstalls()) {
                 pendingInstallUri = null
                 launchInstaller(uri)
+                return
             }
         }
+        // If the user cancels Android's installer, keep the mandatory update gate active.
+        requiredUpdateUrl?.let { if (!updatePromptShowing) showMandatoryUpdateDialog(it) }
     }
 
     override fun onDestroy() {
@@ -903,8 +911,53 @@ class MainActivity : Activity() {
         }
     }
 
-    // GitHub Releases updater: downloads the APK automatically, then Android asks the
-    // user to confirm installation. Android does not permit silent installs for normal apps.
+    // Lightoo branded startup screen. It stays visible while GitHub is checked.
+    private fun showLightooSplash() {
+        val content = findViewById<FrameLayout>(android.R.id.content)
+        val overlay = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(28), dp(28), dp(28), dp(28))
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.rgb(8, 20, 48), Color.rgb(22, 82, 170), Color.rgb(52, 62, 176)))
+        }
+        overlay.addView(TextView(this).apply {
+            text = "LIGHTOO"
+            textSize = 38f
+            letterSpacing = 0.16f
+            setTextColor(Color.WHITE)
+            setTypeface(typeface, Typeface.BOLD)
+            gravity = Gravity.CENTER
+        })
+        overlay.addView(TextView(this).apply {
+            text = "VIDEO TOOL"
+            textSize = 17f
+            letterSpacing = 0.22f
+            setTextColor(Color.rgb(220, 235, 255))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(10), 0, dp(4))
+        })
+        overlay.addView(TextView(this).apply {
+            text = "by Lightoo"
+            textSize = 13f
+            setTextColor(Color.rgb(205, 220, 255))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(4), 0, dp(26))
+        })
+        overlay.addView(ProgressBar(this).apply { isIndeterminate = true })
+        content.addView(overlay, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        startupOverlay = overlay
+    }
+
+    private fun dismissLightooSplash() {
+        (startupOverlay?.parent as? android.view.ViewGroup)?.removeView(startupOverlay)
+        startupOverlay = null
+    }
+
+    // GitHub Releases updater: the app checks the latest public release at startup.
+    // Android requires the user to confirm installation; silent installation is not
+    // available to ordinary apps installed outside managed-device/Play Store channels.
     private val updateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != DownloadManager.ACTION_DOWNLOAD_COMPLETE) return
@@ -912,12 +965,16 @@ class MainActivity : Activity() {
             if (id != updateDownloadId) return
             val dm = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
             val apkUri = dm.getUriForDownloadedFile(id)
-            if (apkUri == null) { toast("فشل تنزيل التحديث"); return }
+            if (apkUri == null) {
+                toast("فشل تنزيل التحديث. حاول مرة أخرى.")
+                requiredUpdateUrl?.let { showMandatoryUpdateDialog(it) }
+                return
+            }
             if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
                 pendingInstallUri = apkUri
                 startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                     Uri.parse("package:$packageName")))
-                toast("فعّل السماح بتثبيت تطبيقات من هذا المصدر لإكمال التحديث")
+                toast("اسمح بتثبيت التطبيقات من هذا المصدر لإكمال التحديث")
             } else launchInstaller(apkUri)
         }
     }
@@ -934,8 +991,10 @@ class MainActivity : Activity() {
             try {
                 val api = java.net.URL("https://api.github.com/repos/Lightoo00/VideoTool/releases/latest")
                 val conn = api.openConnection() as java.net.HttpURLConnection
-                conn.connectTimeout = 10000; conn.readTimeout = 10000
+                conn.connectTimeout = 12000
+                conn.readTimeout = 12000
                 conn.setRequestProperty("Accept", "application/vnd.github+json")
+                conn.setRequestProperty("User-Agent", "VideoTool-Lightoo-Android")
                 val json = conn.inputStream.bufferedReader().use { it.readText() }
                 conn.disconnect()
                 val release = org.json.JSONObject(json)
@@ -943,39 +1002,71 @@ class MainActivity : Activity() {
                 var apkUrl: String? = null
                 for (i in 0 until assets.length()) {
                     val asset = assets.getJSONObject(i)
-                    if (asset.optString("name").equals("VideoTool-light.apk", true)) {
-                        apkUrl = asset.optString("browser_download_url"); break
+                    // Must match the signed APK filename produced by .github/workflows/build.yml.
+                    if (asset.optString("name").equals("VideoTool-release.apk", true)) {
+                        apkUrl = asset.optString("browser_download_url")
+                        break
                     }
                 }
-                val safeApkUrl = apkUrl ?: return@Thread
+                @Suppress("DEPRECATION")
                 val localCode = packageManager.getPackageInfo(packageName, 0).versionCode.toLong()
                 val releaseBody = release.optString("body")
-                val remoteCode = Regex("""versionCode\s*:\s*(\d+)""").find(releaseBody)?.groupValues?.get(1)?.toLongOrNull() ?: return@Thread
-                if (remoteCode > localCode) ui.post {
-                    AlertDialog.Builder(this)
-                        .setTitle("تحديث جديد متوفر")
-                        .setMessage("يتوفر إصدار أحدث من VideoTool. سيُنزّل التحديث تلقائياً، ثم سيطلب Android تأكيد التثبيت.")
-                        .setCancelable(false)
-                        .setPositiveButton("تنزيل وتحديث") { _, _ -> downloadUpdate(safeApkUrl) }
-                        .show()
+                val remoteCode = Regex("""versionCode\s*:\s*(\d+)""")
+                    .find(releaseBody)?.groupValues?.get(1)?.toLongOrNull()
+                ui.post {
+                    if (remoteCode != null && remoteCode > localCode) {
+                        if (apkUrl.isNullOrBlank()) {
+                            dismissLightooSplash()
+                            toast("يوجد تحديث جديد، لكن ملف APK غير موجود في إصدار GitHub الأخير.")
+                        } else {
+                            requiredUpdateUrl = apkUrl
+                            showMandatoryUpdateDialog(apkUrl)
+                        }
+                    } else {
+                        dismissLightooSplash()
+                    }
                 }
-            } catch (_: Exception) { /* Network unavailable or no published release yet. */ }
+            } catch (_: Exception) {
+                // If GitHub is temporarily unreachable, allow offline use after showing the brand screen.
+                ui.post {
+                    dismissLightooSplash()
+                    toast("تعذر فحص التحديثات الآن. يمكنك المحاولة عند توفر الإنترنت.")
+                }
+            }
         }.start()
+    }
+
+    private fun showMandatoryUpdateDialog(url: String) {
+        if (isFinishing || updatePromptShowing) return
+        updatePromptShowing = true
+        AlertDialog.Builder(this)
+            .setTitle("تحديث إجباري من LIGHTOO")
+            .setMessage("يتوفر إصدار جديد من VideoTool. يجب تثبيت التحديث قبل استخدام التطبيق.")
+            .setCancelable(false)
+            .setPositiveButton("تنزيل التحديث الآن") { _, _ ->
+                updatePromptShowing = false
+                downloadUpdate(url)
+            }
+            .show()
+            .setOnDismissListener { updatePromptShowing = false }
     }
 
     private fun downloadUpdate(url: String) {
         try {
             val request = DownloadManager.Request(Uri.parse(url))
-                .setTitle("تحديث VideoTool")
-                .setDescription("جارٍ تنزيل الإصدار الجديد")
+                .setTitle("تحديث VideoTool من LIGHTOO")
+                .setDescription("جارٍ تنزيل التحديث المطلوب")
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                 .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "VideoTool-update.apk")
                 .setMimeType("application/vnd.android.package-archive")
                 .setAllowedOverMetered(true)
                 .setAllowedOverRoaming(false)
             updateDownloadId = (getSystemService(DOWNLOAD_SERVICE) as DownloadManager).enqueue(request)
-            toast("بدأ تنزيل تحديث VideoTool")
-        } catch (e: Exception) { toast("تعذر بدء التحديث: ${e.message}") }
+            toast("بدأ تنزيل التحديث. سيطلب Android تأكيد التثبيت.")
+        } catch (e: Exception) {
+            toast("تعذر بدء التحديث: ${e.message}")
+            requiredUpdateUrl?.let { showMandatoryUpdateDialog(it) }
+        }
     }
 
     private fun launchInstaller(apkUri: Uri) {
@@ -985,7 +1076,10 @@ class MainActivity : Activity() {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             startActivity(install)
-        } catch (e: Exception) { toast("تعذر فتح مثبت التحديث: ${e.message}") }
+        } catch (e: Exception) {
+            toast("تعذر فتح مثبت التحديث: ${e.message}")
+            requiredUpdateUrl?.let { showMandatoryUpdateDialog(it) }
+        }
     }
 
 }
