@@ -120,24 +120,50 @@ class MainActivity : Activity() {
     private lateinit var startCtl: TimeCtl
     private lateinit var endCtl: TimeCtl
 
-    // ------------------------------------------------------------------ UI helpers
-    private val bg = Color.rgb(10, 16, 31)
-    private val panel = Color.rgb(20, 30, 51)
-    private val panelSoft = Color.rgb(27, 40, 66)
-    private val accent = Color.rgb(48, 137, 255)
-    private val ink = Color.rgb(238, 244, 255)
-    private val muted = Color.rgb(160, 177, 204)
+    // ------------------------------------------------------------------ UI helpers + persistent appearance settings
+    private val prefs by lazy { getSharedPreferences("videotool_preferences", Context.MODE_PRIVATE) }
+    private val themeMode: String get() = prefs.getString("theme_mode", "midnight") ?: "midnight"
+    private val accentName: String get() = prefs.getString("accent_color", "blue") ?: "blue"
+    private val compactUi: Boolean get() = prefs.getBoolean("compact_ui", false)
 
-    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+    private val bg: Int get() = when (themeMode) {
+        "oled" -> Color.rgb(0, 0, 0)
+        "light" -> Color.rgb(245, 247, 252)
+        else -> Color.rgb(10, 16, 31)
+    }
+    private val panel: Int get() = when (themeMode) {
+        "oled" -> Color.rgb(14, 14, 17)
+        "light" -> Color.rgb(255, 255, 255)
+        else -> Color.rgb(20, 30, 51)
+    }
+    private val panelSoft: Int get() = when (themeMode) {
+        "oled" -> Color.rgb(27, 27, 32)
+        "light" -> Color.rgb(232, 237, 246)
+        else -> Color.rgb(27, 40, 66)
+    }
+    private val accent: Int get() = when (accentName) {
+        "violet" -> Color.rgb(151, 104, 255)
+        "teal" -> Color.rgb(0, 180, 160)
+        "amber" -> Color.rgb(239, 164, 52)
+        "rose" -> Color.rgb(235, 91, 133)
+        else -> Color.rgb(48, 137, 255)
+    }
+    private val ink: Int get() = if (themeMode == "light") Color.rgb(28, 38, 56) else Color.rgb(238, 244, 255)
+    private val muted: Int get() = if (themeMode == "light") Color.rgb(93, 106, 128) else Color.rgb(160, 177, 204)
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density * if (compactUi) 0.92f else 1f).toInt()
 
     private fun rounded(color: Int, radius: Int = 18) = GradientDrawable().apply {
         setColor(color)
         cornerRadius = dp(radius).toFloat()
     }
 
-    private fun gradient() = GradientDrawable(GradientDrawable.Orientation.TL_BR,
-        intArrayOf(Color.rgb(18, 91, 190), Color.rgb(66, 77, 220))).apply {
-        cornerRadius = dp(18).toFloat()
+    private fun gradient(): GradientDrawable {
+        val c = accent
+        val darker = Color.rgb((Color.red(c) * 0.68f).toInt(), (Color.green(c) * 0.68f).toInt(), (Color.blue(c) * 0.78f).toInt())
+        return GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(darker, c)).apply {
+            cornerRadius = dp(18).toFloat()
+        }
     }
 
     private fun vbox() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -259,13 +285,132 @@ class MainActivity : Activity() {
         }
     }
 
+    // ------------------------------------------------------------------ settings / personalization
+    private fun showSettings() {
+        val content = vbox().apply {
+            setPadding(dp(18), dp(8), dp(18), dp(8))
+            setBackgroundColor(bg)
+        }
+        content.addView(tv("خصّص VideoTool بالطريقة التي تناسبك", 18f, true))
+        content.addView(tv("تُحفظ اختياراتك تلقائياً وتبقى بعد إغلاق التطبيق.", 12f))
+
+        fun section(title: String, hint: String): LinearLayout {
+            val card = vbox().apply {
+                background = rounded(panel, 16)
+                setPadding(dp(13), dp(8), dp(13), dp(12))
+            }
+            card.addView(tv(title, 15f, true))
+            card.addView(tv(hint, 11f))
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            lp.topMargin = dp(10)
+            content.addView(card, lp)
+            return card
+        }
+
+        fun options(card: LinearLayout, labels: List<String>, selected: Int): RadioGroup {
+            val group = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
+            val ids = labels.indices.map { View.generateViewId() }
+            labels.forEachIndexed { index, label ->
+                group.addView(RadioButton(this).apply {
+                    id = ids[index]
+                    text = label
+                    textSize = 13f
+                    setTextColor(ink)
+                    buttonTintList = ColorStateList.valueOf(accent)
+                    setPadding(dp(4), dp(3), dp(4), dp(3))
+                })
+            }
+            group.check(ids[selected.coerceIn(labels.indices)])
+            card.addView(group)
+            return group
+        }
+
+        val themeCard = section("المظهر العام", "اختر طابع التطبيق، ويمكنك تغييره في أي وقت.")
+        val themes = listOf("ليلي أنيق — التدرج الأزرق الافتراضي", "أسود OLED — أسود حقيقي لتوفير طاقة شاشات OLED", "فاتح — واجهة هادئة وواضحة نهاراً")
+        val themeGroup = options(themeCard, themes, when (themeMode) { "oled" -> 1; "light" -> 2; else -> 0 })
+
+        val colorCard = section("اللون الرئيسي", "يتغير به لون الأزرار ومؤشرات التحكم والتفاصيل.")
+        val colors = listOf("أزرق كهربائي", "بنفسجي", "تركوازي", "ذهبي", "وردي")
+        val colorGroup = options(colorCard, colors, listOf("blue", "violet", "teal", "amber", "rose").indexOf(accentName).coerceAtLeast(0))
+
+        val densityCard = section("كثافة الواجهة", "اختر المسافات التي تجعل الاستخدام مريحاً على شاشة جهازك.")
+        val densityGroup = options(densityCard, listOf("مريحة — مساحات أوسع ولمس أسهل", "مضغوطة — محتوى أكثر في مساحة أقل"), if (compactUi) 1 else 0)
+
+        val preview = section("معاينة اختياراتك", "سيُعاد تطبيق المظهر فور الضغط على تطبيق.")
+        val sample = TextView(this).apply {
+            text = "VideoTool   •   قص  •  ضغط  •  تحويل"
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            background = gradient()
+            setPadding(dp(12), dp(14), dp(12), dp(14))
+        }
+        preview.addView(sample)
+        fun selectedIndex(group: RadioGroup): Int = group.indexOfChild(group.findViewById(group.checkedRadioButtonId)).coerceAtLeast(0)
+        fun refreshPreview() {
+            val chosenAccent = when (selectedIndex(colorGroup)) {
+                1 -> Color.rgb(151, 104, 255)
+                2 -> Color.rgb(0, 180, 160)
+                3 -> Color.rgb(239, 164, 52)
+                4 -> Color.rgb(235, 91, 133)
+                else -> Color.rgb(48, 137, 255)
+            }
+            val darker = Color.rgb((Color.red(chosenAccent) * 0.68f).toInt(),
+                (Color.green(chosenAccent) * 0.68f).toInt(), (Color.blue(chosenAccent) * 0.78f).toInt())
+            sample.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(darker, chosenAccent)).apply {
+                cornerRadius = dp(18).toFloat()
+            }
+            sample.text = if (selectedIndex(densityGroup) == 1)
+                "VideoTool  •  واجهة مضغوطة  •  معاينة مباشرة" else "VideoTool   •   قص  •  ضغط  •  تحويل"
+            sample.alpha = if (selectedIndex(themeGroup) == 1) 0.94f else 1f
+        }
+        themeGroup.setOnCheckedChangeListener { _, _ -> refreshPreview() }
+        colorGroup.setOnCheckedChangeListener { _, _ -> refreshPreview() }
+        densityGroup.setOnCheckedChangeListener { _, _ -> refreshPreview() }
+        refreshPreview()
+
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(bg)
+            isFillViewport = true
+            addView(content)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("⚙  الإعدادات والتخصيص")
+            .setView(scroll)
+            .setPositiveButton("تطبيق") { _, _ ->
+                val themeIndex = selectedIndex(themeGroup)
+                val colorIndex = selectedIndex(colorGroup)
+                val densityIndex = selectedIndex(densityGroup)
+                val theme = listOf("midnight", "oled", "light")[themeIndex.coerceIn(0, 2)]
+                val color = listOf("blue", "violet", "teal", "amber", "rose")[colorIndex.coerceIn(0, 4)]
+                prefs.edit().putString("theme_mode", theme).putString("accent_color", color)
+                    .putBoolean("compact_ui", densityIndex == 1).apply()
+                recreate()
+            }
+            .setNeutralButton("استعادة الافتراضي") { _, _ ->
+                prefs.edit().clear().apply()
+                recreate()
+            }
+            .setNegativeButton("إغلاق", null)
+            .create()
+        dialog.show()
+        dialog.window?.setBackgroundDrawable(rounded(panel, 20))
+        dialog.findViewById<TextView>(android.R.id.alertTitle)?.setTextColor(ink)
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(accent)
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.setTextColor(muted)
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(muted)
+    }
+
     // ------------------------------------------------------------------ lifecycle
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.statusBarColor = bg
         window.navigationBarColor = bg
-        if (Build.VERSION.SDK_INT >= 23) {
-            window.decorView.systemUiVisibility = 0
+        if (Build.VERSION.SDK_INT >= 26) {
+            window.decorView.systemUiVisibility = if (themeMode == "light")
+                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0
+        } else if (Build.VERSION.SDK_INT >= 23) {
+            window.decorView.systemUiVisibility = if (themeMode == "light") View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR else 0
         }
 
         val root = vbox().apply {
@@ -306,6 +451,18 @@ class MainActivity : Activity() {
             setTextColor(Color.rgb(220, 234, 255))
         })
         hero.addView(brandText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val settingsButton = TextView(this).apply {
+            text = "⚙"
+            textSize = 25f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            background = rounded(Color.argb(48, 255, 255, 255), 14)
+            isClickable = true
+            isFocusable = true
+            contentDescription = "الإعدادات والتخصيص"
+            setOnClickListener { showSettings() }
+        }
+        hero.addView(settingsButton, LinearLayout.LayoutParams(dp(48), dp(48)))
         root.addView(hero)
         addGap(root, 14)
         homePanel = vbox().apply {
