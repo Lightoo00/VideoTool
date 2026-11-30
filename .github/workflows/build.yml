@@ -1,4 +1,5 @@
 name: Build APK
+
 on:
   push:
     branches: [main, master]
@@ -22,21 +23,30 @@ jobs:
         with:
           gradle-version: 8.9
 
-      # Debug APK can always be built. Release signing is optional until secrets exist.
       - name: Build debug APK
         run: gradle assembleDebug --no-daemon
 
+      # Secrets are read in the step environment, not referenced in an `if` expression.
       - name: Configure release signing key
-        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEY_ALIAS != '' && secrets.ANDROID_KEY_PASSWORD != '' && secrets.ANDROID_STORE_PASSWORD != '' }}
+        id: signing
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
         run: |
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/videotool-release.jks"
-          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/videotool-release.jks" >> "$GITHUB_ENV"
-          echo "Release signing key configured."
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ] && [ -n "$ANDROID_STORE_PASSWORD" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/videotool-release.jks"
+            echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/videotool-release.jks" >> "$GITHUB_ENV"
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+            echo "Release signing key configured."
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "Signing secrets are incomplete; skipping signed release APK."
+          fi
 
       - name: Build signed release APK
-        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEY_ALIAS != '' && secrets.ANDROID_KEY_PASSWORD != '' && secrets.ANDROID_STORE_PASSWORD != '' }}
+        if: steps.signing.outputs.configured == 'true'
         env:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
@@ -57,11 +67,12 @@ jobs:
           fi
           ls -la out
 
-      - uses: softprops/action-gh-release@v2
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
           name: Build ${{ github.run_number }}
           body: |
             VideoTool versionCode: ${{ env.APP_VERSION_CODE }}
-            Signed release APK is included only when signing secrets are configured.
+            Signed release APK is included only when all signing secrets are configured.
           files: out/*.apk
