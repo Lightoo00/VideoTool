@@ -640,12 +640,33 @@ class MainActivity : Activity() {
 
     private fun refreshUi() {
         if (src == null) return
-        gVideo.visibility = if (outType == 0) View.VISIBLE else View.GONE
-        gNormal.visibility = if (fast) View.GONE else View.VISIBLE
-        gTarget.visibility = if (planMode == 1) View.VISIBLE else View.GONE
-        gManual.visibility = if (planMode == 2) View.VISIBLE else View.GONE
-        gM4a.visibility = if (outType == 1) View.VISIBLE else View.GONE
-        cleanBox.visibility = if (outType == 2 || (outType == 0 && fast)) View.GONE else View.VISIBLE
+        val isTrim = activeTool == "trim"
+        val isCompress = activeTool == "compress"
+        val isConvert = activeTool == "convert"
+        val isEnhance = activeTool == "enhance"
+
+        // Each workspace exposes only the controls that belong to its task.
+        typeChips.view.visibility = if (isConvert) View.VISIBLE else View.GONE
+        startCtl.root.visibility = if (isTrim || isConvert) View.VISIBLE else View.GONE
+        endCtl.root.visibility = if (isTrim || isConvert) View.VISIBLE else View.GONE
+        gVideo.visibility = if ((isCompress || isEnhance) && outType == 0) View.VISIBLE else View.GONE
+        fastBox.visibility = if (isTrim) View.VISIBLE else View.GONE
+        gNormal.visibility = if (!fast && (isCompress || isEnhance)) View.VISIBLE else View.GONE
+        // Compression controls: crop, bitrate/size and codec. Enhancement controls: image and audio only.
+        for (i in 0 until gNormal.childCount) {
+            val child = gNormal.getChildAt(i)
+            val enhancementControl = child === gNormal.getChildAt(gNormal.childCount - 1) ||
+                child === gNormal.getChildAt(gNormal.childCount - 2)
+            child.visibility = when {
+                isEnhance -> if (enhancementControl) View.VISIBLE else View.GONE
+                isCompress -> if (enhancementControl) View.GONE else View.VISIBLE
+                else -> View.GONE
+            }
+        }
+        gTarget.visibility = if (isCompress && planMode == 1) View.VISIBLE else View.GONE
+        gManual.visibility = if (isCompress && planMode == 2) View.VISIBLE else View.GONE
+        gM4a.visibility = if (isConvert && outType == 1) View.VISIBLE else View.GONE
+        cleanBox.visibility = if (isEnhance || (isConvert && outType == 1)) View.VISIBLE else View.GONE
         updateSummary()
     }
 
@@ -653,7 +674,13 @@ class MainActivity : Activity() {
         val s = src ?: return
         val durMs = endMs - startMs
         val durS = durMs / 1000f
-        val sb = StringBuilder("المدة بعد القص: ${fmtTimeP(durMs)}\n")
+        val taskLabel = when (activeTool) {
+            "trim" -> "قص الفيديو"
+            "compress" -> "ضغط الفيديو"
+            "convert" -> "تحويل الصيغة"
+            else -> "تحسين الفيديو"
+        }
+        val sb = StringBuilder("المهمة: $taskLabel\nالمدة: ${fmtTimeP(durMs)}\n")
         when (outType) {
             0 -> if (fast) {
                 sb.append("قص سريع: بدون إعادة ترميز، يبدأ من أقرب إطار رئيسي. إذا لم يدعمه الملف ننتقل تلقائياً للمعالجة العادية.")

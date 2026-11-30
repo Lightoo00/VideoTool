@@ -29,13 +29,13 @@ jobs:
             echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/videotool-release.jks" >> "$GITHUB_ENV"
             echo "Release signing key configured."
           else
-            echo "Release signing secrets are not configured; release APK will use temporary debug signing and cannot update installs signed by another key."
+            echo "::error::Release signing secrets are missing. Configure ANDROID_KEYSTORE_BASE64, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD and ANDROID_STORE_PASSWORD in GitHub Secrets."
+            exit 1
           fi
       - name: Build debug APK
         run: gradle assembleDebug --no-daemon
-      - name: Build light (minified) APK
+      - name: Build signed release APK
         run: gradle assembleRelease --no-daemon
-        continue-on-error: true
       - name: Read app version
         run: |
           APP_VERSION_CODE=$(grep -oE 'versionCode = [0-9]+' app/build.gradle.kts | grep -oE '[0-9]+')
@@ -44,7 +44,7 @@ jobs:
         run: |
           mkdir out
           cp app/build/outputs/apk/debug/app-debug.apk out/VideoTool-debug.apk
-          cp app/build/outputs/apk/release/app-release.apk out/VideoTool-light.apk || true
+          cp app/build/outputs/apk/release/app-release.apk out/VideoTool-release.apk
           ls -la out
       - uses: softprops/action-gh-release@v2
         with:

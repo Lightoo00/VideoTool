@@ -17,8 +17,8 @@ android {
         applicationId = "com.videotool"
         minSdk = 21
         targetSdk = 34
-        versionCode = 4
-        versionName = "2.2.0"
+        versionCode = 5
+        versionName = "2.3.0"
     }
 
     signingConfigs {
@@ -37,7 +37,10 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = if (hasReleaseSigning) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
+            if (!hasReleaseSigning) {
+                throw GradleException("Release signing is required. Configure ANDROID_KEYSTORE_PATH, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD and ANDROID_STORE_PASSWORD.")
+            }
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 
