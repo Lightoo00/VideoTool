@@ -6,6 +6,8 @@ import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
+import android.content.res.Configuration
+import java.util.Locale
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Typeface
@@ -98,9 +100,9 @@ class MainActivity : Activity() {
     private val vFormats: List<Pair<String, String>> by lazy {
         val l = mutableListOf("mp4_h264" to "MP4 (H.264)")
         if (hevcOk) l.add("mp4_h265" to "MP4 (H.265)")
-        l.add("mp4_mute" to "MP4 بدون صوت")
+        l.add("mp4_mute" to tr("MP4 بدون صوت"))
         if (Build.VERSION.SDK_INT >= 26) l.add("3gp" to "3GP")
-        l.add("gif" to "GIF متحرك")
+        l.add("gif" to tr("GIF متحرك"))
         l
     }
     private val aFormats: List<Pair<String, String>> by lazy {
@@ -120,6 +122,7 @@ class MainActivity : Activity() {
     private lateinit var pickTitle: TextView
     private lateinit var pickHint: TextView
     private lateinit var heroBox: View
+    private lateinit var settingsPanel: LinearLayout
     private lateinit var bottomBar: LinearLayout
     private lateinit var infoRow: LinearLayout
     private var activeTool = "trim"
@@ -169,28 +172,32 @@ class MainActivity : Activity() {
     private val accentName: String get() = prefs.getString("accent_color", "blue") ?: "blue"
     private val compactUi: Boolean get() = prefs.getBoolean("compact_ui", false)
 
-    private val bg: Int get() = when (themeMode) {
+    private fun themeBg(m: String): Int = when (m) {
         "oled" -> Color.rgb(0, 0, 0)
         "light" -> Color.rgb(245, 247, 252)
         else -> Color.rgb(10, 16, 31)
     }
-    private val panel: Int get() = when (themeMode) {
+    private fun themePanelOf(m: String): Int = when (m) {
         "oled" -> Color.rgb(14, 14, 17)
         "light" -> Color.rgb(255, 255, 255)
         else -> Color.rgb(20, 30, 51)
     }
-    private val panelSoft: Int get() = when (themeMode) {
+    private fun themeSoftOf(m: String): Int = when (m) {
         "oled" -> Color.rgb(27, 27, 32)
         "light" -> Color.rgb(232, 237, 246)
         else -> Color.rgb(27, 40, 66)
     }
-    private val accent: Int get() = when (accentName) {
+    private fun accentOf(n: String): Int = when (n) {
         "violet" -> Color.rgb(151, 104, 255)
         "teal" -> Color.rgb(0, 180, 160)
         "amber" -> Color.rgb(239, 164, 52)
         "rose" -> Color.rgb(235, 91, 133)
         else -> Color.rgb(48, 137, 255)
     }
+    private val bg: Int get() = themeBg(themeMode)
+    private val panel: Int get() = themePanelOf(themeMode)
+    private val panelSoft: Int get() = themeSoftOf(themeMode)
+    private val accent: Int get() = accentOf(accentName)
     private val ink: Int get() = if (themeMode == "light") Color.rgb(28, 38, 56) else Color.rgb(238, 244, 255)
     private val muted: Int get() = if (themeMode == "light") Color.rgb(93, 106, 128) else Color.rgb(160, 177, 204)
 
@@ -225,7 +232,7 @@ class MainActivity : Activity() {
 
     private fun setPickCompact(on: Boolean) {
         pickHint.visibility = if (on) View.GONE else View.VISIBLE
-        pickTitle.text = if (on) "⟳  تغيير الملف" else "اختر فيديو أو ملف صوت"
+        pickTitle.text = if (on) tr("⟳  تغيير الملف") else tr("اختر فيديو أو ملف صوت")
         val v = if (on) 10 else 26
         pickButton.setPadding(dp(16), dp(v), dp(16), dp(v))
     }
@@ -271,8 +278,8 @@ class MainActivity : Activity() {
         statusText.text = m
         statusText.visibility = if (m.isBlank()) View.GONE else View.VISIBLE
         statusText.setTextColor(when {
-            m.startsWith("تم الحفظ") -> Color.rgb(72, 199, 142)
-            m.startsWith("فشل") || m.startsWith("تعذر") -> Color.rgb(240, 100, 110)
+            m.startsWith(tr("تم الحفظ")) -> Color.rgb(72, 199, 142)
+            m.startsWith(tr("فشل")) || m.startsWith(tr("تعذر")) -> Color.rgb(240, 100, 110)
             else -> ink
         })
     }
@@ -362,7 +369,7 @@ class MainActivity : Activity() {
             }
             row.addView(small("-1s", -1000L))
             row.addView(small("-0.1", -100L))
-            row.addView(small("من المعاينة", null))
+            row.addView(small(tr("من المعاينة"), null))
             row.addView(small("+0.1", 100L))
             row.addView(small("+1s", 1000L))
             root.addView(row)
@@ -394,121 +401,322 @@ class MainActivity : Activity() {
     }
 
     // ------------------------------------------------------------------ settings / personalization
+    // ------------------------------------------------------------------ settings page
+    private fun applyPref(change: (android.content.SharedPreferences.Editor) -> Unit) {
+        val e = prefs.edit()
+        change(e)
+        e.putBoolean("open_settings", true)
+        e.apply()
+        recreate()
+    }
+
+    private fun selectedBg(selected: Boolean, radius: Int = 18): GradientDrawable =
+        GradientDrawable().apply {
+            cornerRadius = dp(radius).toFloat()
+            if (selected) {
+                setColor(Color.argb(34, Color.red(accent), Color.green(accent), Color.blue(accent)))
+                setStroke(dp(2), accent)
+            } else {
+                setColor(panelSoft)
+                setStroke(dp(1).coerceAtLeast(1), outline)
+            }
+        }
+
+    private fun settingsCard(icon: String, title: String, hint: String): LinearLayout {
+        val card = vbox().apply {
+            background = rounded(panel, 22, outline)
+            setPadding(dp(16), dp(14), dp(16), dp(16))
+        }
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        head.addView(TextView(this).apply {
+            text = icon
+            textSize = 18f
+            gravity = Gravity.CENTER
+            background = rounded(Color.argb(38, Color.red(accent), Color.green(accent), Color.blue(accent)), 12)
+        }, LinearLayout.LayoutParams(dp(38), dp(38)))
+        val tx = vbox().apply { setPadding(dp(12), 0, dp(12), 0) }
+        tx.addView(TextView(this).apply {
+            text = title
+            textSize = 16f
+            setTextColor(ink)
+            setTypeface(typeface, Typeface.BOLD)
+        })
+        tx.addView(TextView(this).apply {
+            text = hint
+            textSize = 12f
+            setTextColor(muted)
+        })
+        head.addView(tx, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        card.addView(head)
+        val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        lp.topMargin = dp(12)
+        settingsPanel.addView(card, lp)
+        return card
+    }
+
+    private fun evenRow(card: LinearLayout, views: List<View>, gap: Int = 8, height: Int = ViewGroup.LayoutParams.WRAP_CONTENT) {
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        views.forEachIndexed { i, v ->
+            val lp = LinearLayout.LayoutParams(0, height, 1f)
+            if (i > 0) lp.marginStart = dp(gap)
+            row.addView(v, lp)
+        }
+        val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        lp.topMargin = dp(14)
+        card.addView(row, lp)
+    }
+
     private fun showSettings() {
-        val content = vbox().apply {
-            setPadding(dp(18), dp(8), dp(18), dp(8))
-            setBackgroundColor(bg)
-        }
-        content.addView(tv("خصّص VideoTool بالطريقة التي تناسبك", 18f, true))
-        content.addView(tv("تُحفظ اختياراتك تلقائياً وتبقى بعد إغلاق التطبيق.", 12f))
+        if (busy) { toast(tr("انتظر انتهاء المعالجة أولاً")); return }
+        player?.pause()
+        homePanel.visibility = View.GONE
+        heroBox.visibility = View.GONE
+        mediaBox.visibility = View.GONE
+        pickButton.visibility = View.GONE
+        bottomBar.visibility = View.GONE
+        editorHeader.visibility = View.VISIBLE
+        (editorHeader.getChildAt(1) as TextView).text = L("الإعدادات والتخصيص", "Settings & personalization")
+        buildSettingsPanel()
+        settingsPanel.visibility = View.VISIBLE
+    }
 
-        fun section(title: String, hint: String): LinearLayout {
-            val card = vbox().apply {
-                background = rounded(panel, 16)
-                setPadding(dp(13), dp(8), dp(13), dp(12))
+    private fun buildSettingsPanel() {
+        settingsPanel.removeAllViews()
+
+        // ---- banner
+        val version = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (e: Exception) { "" }
+        val banner = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = gradient()
+            setPadding(dp(18), dp(18), dp(18), dp(18))
+        }
+        banner.addView(ImageView(this).apply {
+            setImageResource(com.videotool.R.mipmap.ic_launcher)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }, LinearLayout.LayoutParams(dp(56), dp(56)))
+        val bt = vbox().apply { setPadding(dp(14), 0, dp(14), 0) }
+        bt.addView(TextView(this).apply {
+            text = L("اجعله يشبهك", "Make it yours")
+            textSize = 20f
+            setTextColor(Color.WHITE)
+            setTypeface(typeface, Typeface.BOLD)
+        })
+        bt.addView(TextView(this).apply {
+            text = L("التغييرات تُطبَّق فوراً وتُحفظ تلقائياً", "Changes apply instantly and are saved automatically")
+            textSize = 12f
+            setTextColor(Color.rgb(224, 236, 255))
+        })
+        banner.addView(bt, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        settingsPanel.addView(banner)
+
+        // ---- language
+        val langCard = settingsCard("🌐", L("اللغة", "Language"), L("لغة التطبيق بالكامل", "The language of the whole app"))
+        fun langTile(flag: String, name: String, sub: String, code: String): View {
+            val on = Lang.code == code
+            val t = vbox().apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                background = selectedBg(on)
+                setPadding(dp(8), dp(14), dp(8), dp(12))
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { if (!on) applyPref { it.putString("lang", code) } }
             }
-            card.addView(tv(title, 15f, true))
-            card.addView(tv(hint, 11f))
-            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            lp.topMargin = dp(10)
-            content.addView(card, lp)
-            return card
+            t.addView(TextView(this).apply {
+                text = flag
+                textSize = 40f
+                gravity = Gravity.CENTER
+            })
+            t.addView(TextView(this).apply {
+                text = name
+                textSize = 16f
+                gravity = Gravity.CENTER
+                setTextColor(ink)
+                setTypeface(typeface, Typeface.BOLD)
+                setPadding(0, dp(6), 0, 0)
+            })
+            t.addView(TextView(this).apply {
+                text = if (on) "✓  $sub" else sub
+                textSize = 12f
+                gravity = Gravity.CENTER
+                setTextColor(if (on) accent else muted)
+            })
+            return t
         }
+        evenRow(langCard, listOf(
+            langTile("\uD83C\uDDEE\uD83C\uDDF6", "العربية", L("العراق", "Iraq"), "ar"),
+            langTile("\uD83C\uDDFA\uD83C\uDDF8", "English", L("الولايات المتحدة", "United States"), "en"),
+        ))
 
-        fun options(card: LinearLayout, labels: List<String>, selected: Int): RadioGroup {
-            val group = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
-            val ids = labels.indices.map { View.generateViewId() }
-            labels.forEachIndexed { index, label ->
-                group.addView(RadioButton(this).apply {
-                    id = ids[index]
-                    text = label
-                    textSize = 13f
-                    setTextColor(ink)
-                    buttonTintList = ColorStateList.valueOf(accent)
-                    setPadding(dp(4), dp(3), dp(4), dp(3))
-                })
+        // ---- theme (mini phone mock-ups)
+        val themeCard = settingsCard("🎨", L("المظهر", "Theme"), L("اختر الأجواء التي تريحك", "Pick the mood that suits you"))
+        fun themeTile(mode: String, label: String): View {
+            val on = themeMode == mode
+            val wrap = vbox().apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { if (!on) applyPref { it.putString("theme_mode", mode) } }
             }
-            group.check(ids[selected.coerceIn(labels.indices)])
-            card.addView(group)
-            return group
+            val mock = vbox().apply {
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(16).toFloat()
+                    setColor(themeBg(mode))
+                    if (on) setStroke(dp(3), accent) else setStroke(dp(1).coerceAtLeast(1), outline)
+                }
+                setPadding(dp(9), dp(9), dp(9), dp(9))
+            }
+            mock.addView(View(this).apply {
+                background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                    intArrayOf(accent, Color.argb(255, (Color.red(accent) * 0.7f).toInt(), (Color.green(accent) * 0.7f).toInt(), (Color.blue(accent) * 0.8f).toInt()))).apply {
+                    cornerRadius = dp(6).toFloat()
+                }
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(16)))
+            repeat(2) {
+                val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(18))
+                lp.topMargin = dp(7)
+                mock.addView(View(this).apply {
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(6).toFloat()
+                        setColor(themePanelOf(mode))
+                        setStroke(dp(1).coerceAtLeast(1), if (mode == "light") Color.rgb(222, 228, 240) else Color.argb(30, 255, 255, 255))
+                    }
+                }, lp)
+            }
+            val lp2 = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(104))
+            wrap.addView(mock, lp2)
+            wrap.addView(TextView(this).apply {
+                text = if (on) "✓ $label" else label
+                textSize = 12f
+                gravity = Gravity.CENTER
+                setTextColor(if (on) accent else ink)
+                setTypeface(typeface, if (on) Typeface.BOLD else Typeface.NORMAL)
+                setPadding(0, dp(8), 0, 0)
+            })
+            return wrap
         }
+        evenRow(themeCard, listOf(
+            themeTile("midnight", L("ليلي", "Midnight")),
+            themeTile("oled", L("أسود OLED", "OLED Black")),
+            themeTile("light", L("فاتح", "Light")),
+        ), 10)
 
-        val themeCard = section("المظهر العام", "اختر طابع التطبيق، ويمكنك تغييره في أي وقت.")
-        val themes = listOf("ليلي أنيق — التدرج الأزرق الافتراضي", "أسود OLED — أسود حقيقي لتوفير طاقة شاشات OLED", "فاتح — واجهة هادئة وواضحة نهاراً")
-        val themeGroup = options(themeCard, themes, when (themeMode) { "oled" -> 1; "light" -> 2; else -> 0 })
+        // ---- accent colors
+        val colorCard = settingsCard("✨", L("اللون الرئيسي", "Accent color"), L("لون الأزرار والتفاصيل", "Colors buttons and highlights"))
+        val accents = listOf(
+            Triple("blue", "أزرق كهربائي", "Electric blue"),
+            Triple("violet", "بنفسجي", "Violet"),
+            Triple("teal", "تركوازي", "Teal"),
+            Triple("amber", "ذهبي", "Amber"),
+            Triple("rose", "وردي", "Rose"),
+        )
+        val swatches = accents.map { (key, ar, en) ->
+            val on = accentName == key
+            val holder = FrameLayout(this).apply {
+                isClickable = true
+                isFocusable = true
+                contentDescription = L(ar, en)
+                setOnClickListener { if (!on) applyPref { it.putString("accent_color", key) } }
+            }
+            val dot = TextView(this).apply {
+                text = if (on) "✓" else ""
+                textSize = 18f
+                gravity = Gravity.CENTER
+                setTextColor(Color.WHITE)
+                setTypeface(typeface, Typeface.BOLD)
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(accentOf(key))
+                    if (on) setStroke(dp(3), ink)
+                }
+            }
+            holder.addView(dot, FrameLayout.LayoutParams(dp(46), dp(46), Gravity.CENTER))
+            holder as View
+        }
+        evenRow(colorCard, swatches, 4, dp(54))
+        val chosen = accents.firstOrNull { it.first == accentName } ?: accents[0]
+        colorCard.addView(TextView(this).apply {
+            text = L(chosen.second, chosen.third)
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setTextColor(muted)
+            setPadding(0, dp(8), 0, 0)
+        })
 
-        val colorCard = section("اللون الرئيسي", "يتغير به لون الأزرار ومؤشرات التحكم والتفاصيل.")
-        val colors = listOf("أزرق كهربائي", "بنفسجي", "تركوازي", "ذهبي", "وردي")
-        val colorGroup = options(colorCard, colors, listOf("blue", "violet", "teal", "amber", "rose").indexOf(accentName).coerceAtLeast(0))
+        // ---- density (segmented control)
+        val densityCard = settingsCard("📐", L("كثافة الواجهة", "Interface density"), L("المسافات والأحجام", "Spacing and sizes"))
+        val seg = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = rounded(panelSoft, 16, outline)
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+        }
+        fun segment(label: String, compact: Boolean) {
+            val on = compactUi == compact
+            seg.addView(TextView(this).apply {
+                text = label
+                textSize = 14f
+                gravity = Gravity.CENTER
+                setTextColor(if (on) Color.WHITE else ink)
+                setTypeface(typeface, if (on) Typeface.BOLD else Typeface.NORMAL)
+                background = if (on) rounded(accent, 13) else null
+                setPadding(dp(8), dp(11), dp(8), dp(11))
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { if (!on) applyPref { it.putBoolean("compact_ui", compact) } }
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        segment(L("مريحة", "Comfortable"), false)
+        segment(L("مضغوطة", "Compact"), true)
+        val segLp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        segLp.topMargin = dp(14)
+        densityCard.addView(seg, segLp)
 
-        val densityCard = section("كثافة الواجهة", "اختر المسافات التي تجعل الاستخدام مريحاً على شاشة جهازك.")
-        val densityGroup = options(densityCard, listOf("مريحة — مساحات أوسع ولمس أسهل", "مضغوطة — محتوى أكثر في مساحة أقل"), if (compactUi) 1 else 0)
-
-        val preview = section("معاينة اختياراتك", "سيُعاد تطبيق المظهر فور الضغط على تطبيق.")
-        val sample = TextView(this).apply {
-            text = "VideoTool   •   قص  •  ضغط  •  تحويل"
+        // ---- reset + about
+        val reset = TextView(this).apply {
+            text = L("↺  استعادة الإعدادات الافتراضية", "↺  Restore default settings")
             textSize = 14f
             gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            background = gradient()
+            setTextColor(Color.rgb(240, 100, 110))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(16).toFloat()
+                setColor(Color.TRANSPARENT)
+                setStroke(dp(1).coerceAtLeast(1), Color.argb(140, 240, 100, 110))
+            }
             setPadding(dp(12), dp(14), dp(12), dp(14))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                val keepLang = Lang.code
+                applyPref { it.clear(); it.putString("lang", keepLang) }
+            }
         }
-        preview.addView(sample)
-        fun selectedIndex(group: RadioGroup): Int = group.indexOfChild(group.findViewById(group.checkedRadioButtonId)).coerceAtLeast(0)
-        fun refreshPreview() {
-            val chosenAccent = when (selectedIndex(colorGroup)) {
-                1 -> Color.rgb(151, 104, 255)
-                2 -> Color.rgb(0, 180, 160)
-                3 -> Color.rgb(239, 164, 52)
-                4 -> Color.rgb(235, 91, 133)
-                else -> Color.rgb(48, 137, 255)
-            }
-            val darker = Color.rgb((Color.red(chosenAccent) * 0.68f).toInt(),
-                (Color.green(chosenAccent) * 0.68f).toInt(), (Color.blue(chosenAccent) * 0.78f).toInt())
-            sample.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(darker, chosenAccent)).apply {
-                cornerRadius = dp(18).toFloat()
-            }
-            sample.text = if (selectedIndex(densityGroup) == 1)
-                "VideoTool  •  واجهة مضغوطة  •  معاينة مباشرة" else "VideoTool   •   قص  •  ضغط  •  تحويل"
-            sample.alpha = if (selectedIndex(themeGroup) == 1) 0.94f else 1f
-        }
-        themeGroup.setOnCheckedChangeListener { _, _ -> refreshPreview() }
-        colorGroup.setOnCheckedChangeListener { _, _ -> refreshPreview() }
-        densityGroup.setOnCheckedChangeListener { _, _ -> refreshPreview() }
-        refreshPreview()
-
-        val scroll = ScrollView(this).apply {
-            setBackgroundColor(bg)
-            isFillViewport = true
-            addView(content)
-        }
-        val dialog = AlertDialog.Builder(this)
-            .setTitle("⚙  الإعدادات والتخصيص")
-            .setView(scroll)
-            .setPositiveButton("تطبيق") { _, _ ->
-                val themeIndex = selectedIndex(themeGroup)
-                val colorIndex = selectedIndex(colorGroup)
-                val densityIndex = selectedIndex(densityGroup)
-                val theme = listOf("midnight", "oled", "light")[themeIndex.coerceIn(0, 2)]
-                val color = listOf("blue", "violet", "teal", "amber", "rose")[colorIndex.coerceIn(0, 4)]
-                prefs.edit().putString("theme_mode", theme).putString("accent_color", color)
-                    .putBoolean("compact_ui", densityIndex == 1).apply()
-                recreate()
-            }
-            .setNeutralButton("استعادة الافتراضي") { _, _ ->
-                prefs.edit().clear().apply()
-                recreate()
-            }
-            .setNegativeButton("إغلاق", null)
-            .create()
-        dialog.show()
-        dialog.window?.setBackgroundDrawable(rounded(panel, 20))
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(accent)
-        dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.setTextColor(muted)
-        dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(muted)
+        val resetLp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        resetLp.topMargin = dp(16)
+        settingsPanel.addView(reset, resetLp)
+        settingsPanel.addView(TextView(this).apply {
+            text = "VideoTool $version  •  by LIGHTOO"
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setTextColor(muted)
+            setPadding(0, dp(14), 0, dp(6))
+        })
     }
 
     // ------------------------------------------------------------------ lifecycle
+    override fun attachBaseContext(newBase: Context) {
+        val code = newBase.getSharedPreferences("videotool_preferences", Context.MODE_PRIVATE)
+            .getString("lang", "en") ?: "en"
+        Lang.code = code
+        val loc = if (code == "ar") Locale("ar", "IQ") else Locale("en", "US")
+        val cfg = Configuration(newBase.resources.configuration)
+        cfg.setLocale(loc)
+        cfg.setLayoutDirection(loc)
+        super.attachBaseContext(newBase.createConfigurationContext(cfg))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.statusBarColor = bg
@@ -529,7 +737,7 @@ class MainActivity : Activity() {
             visibility = View.GONE
             setPadding(dp(14), dp(12), dp(18), dp(6))
         }
-        val rtl = resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
+        val rtl = isArabic()
         val backBtn = TextView(this).apply {
             text = if (rtl) "→" else "←"
             textSize = 22f
@@ -538,7 +746,7 @@ class MainActivity : Activity() {
             background = rounded(panelSoft, 14, outline)
             isClickable = true
             isFocusable = true
-            contentDescription = "رجوع"
+            contentDescription = tr("رجوع")
             setOnClickListener { showHome() }
         }
         editorHeader.addView(backBtn, LinearLayout.LayoutParams(dp(44), dp(44)))
@@ -593,7 +801,7 @@ class MainActivity : Activity() {
             setTypeface(typeface, Typeface.BOLD)
         })
         brandText.addView(TextView(this).apply {
-            text = "قص • ضغط • تحويل • تحسين"
+            text = tr("قص • ضغط • تحويل • تحسين")
             textSize = 13f
             setTextColor(Color.rgb(220, 234, 255))
         })
@@ -606,7 +814,7 @@ class MainActivity : Activity() {
             background = rounded(Color.argb(48, 255, 255, 255), 14)
             isClickable = true
             isFocusable = true
-            contentDescription = "الإعدادات والتخصيص"
+            contentDescription = tr("الإعدادات والتخصيص")
             setOnClickListener { showSettings() }
         }
         hero.addView(settingsButton, LinearLayout.LayoutParams(dp(46), dp(46)))
@@ -614,8 +822,8 @@ class MainActivity : Activity() {
 
         // ---- Home: 2x2 grid of tool tiles
         homePanel = vbox()
-        homePanel.addView(tv("ماذا تريد أن تفعل؟", 21f, true))
-        homePanel.addView(tv("اختر أداة، ثم اختر الملف الذي تريد العمل عليه.", 13f))
+        homePanel.addView(tv(tr("ماذا تريد أن تفعل؟"), 21f, true))
+        homePanel.addView(tv(tr("اختر أداة، ثم اختر الملف الذي تريد العمل عليه."), 13f))
         fun tile(icon: String, title: String, subtitle: String, color: Int, key: String): View {
             val card = vbox().apply {
                 background = rounded(panel, 20, outline)
@@ -658,16 +866,18 @@ class MainActivity : Activity() {
             homePanel.addView(row, lp)
         }
         tileRow(
-            tile("✂", "قص الفيديو", "حدد البداية والنهاية، ويُحفظ بنفس الصيغة والجودة", Color.rgb(255, 184, 77), "trim"),
-            tile("▣", "ضغط الفيديو", "قلل الحجم مع التحكم بالدقة والجودة", Color.rgb(63, 180, 255), "compress"),
+            tile("✂", tr("قص الفيديو"), tr("حدد البداية والنهاية، ويُحفظ بنفس الصيغة والجودة"), Color.rgb(255, 184, 77), "trim"),
+            tile("▣", tr("ضغط الفيديو"), tr("قلل الحجم مع التحكم بالدقة والجودة"), Color.rgb(63, 180, 255), "compress"),
         )
         tileRow(
-            tile("⇄", "تحويل الصيغ", "حوّل الفيديو أو الصوت إلى صيغ متعددة", Color.rgb(91, 218, 164), "convert"),
-            tile("✦", "تحسين", "تحسين الصورة وتنظيف الصوت", Color.rgb(185, 132, 255), "enhance"),
+            tile("⇄", tr("تحويل الصيغ"), tr("حوّل الفيديو أو الصوت إلى صيغ متعددة"), Color.rgb(91, 218, 164), "convert"),
+            tile("✦", tr("تحسين"), tr("تحسين الصورة وتنظيف الصوت"), Color.rgb(185, 132, 255), "enhance"),
         )
         val homeParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         homeParams.topMargin = dp(14)
         root.addView(homePanel, homeParams)
+        settingsPanel = vbox().apply { visibility = View.GONE }
+        root.addView(settingsPanel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) })
 
         // ---- file picker (dashed drop-zone style)
         pickButton = vbox().apply {
@@ -695,7 +905,7 @@ class MainActivity : Activity() {
             setTypeface(typeface, Typeface.BOLD)
         }
         pickHint = TextView(this).apply {
-            text = "فيديو أو صوت من جهازك"
+            text = tr("فيديو أو صوت من جهازك")
             textSize = 12f
             gravity = Gravity.CENTER
             setTextColor(muted)
@@ -737,9 +947,9 @@ class MainActivity : Activity() {
         // ---- output name card
         val nameBox = vbox()
         styleCard(nameBox)
-        nameBox.addView(tv("اسم الملف الناتج", 15f, true))
+        nameBox.addView(tv(tr("اسم الملف الناتج"), 15f, true))
         nameInput = EditText(this).apply {
-            hint = "مثال: video_edited"
+            hint = tr("مثال: video_edited")
             setHintTextColor(muted)
             setTextColor(ink)
             textSize = 14f
@@ -753,9 +963,9 @@ class MainActivity : Activity() {
 
         // ---- time range (Trim, and Convert -> GIF)
         timeBox = vbox()
-        timeBox.addView(tv("تحديد المقطع", 15f, true))
-        startCtl = TimeCtl("البداية", true)
-        endCtl = TimeCtl("النهاية", false)
+        timeBox.addView(tv(tr("تحديد المقطع"), 15f, true))
+        startCtl = TimeCtl(tr("البداية"), true)
+        endCtl = TimeCtl(tr("النهاية"), false)
         timeBox.addView(startCtl.root)
         timeBox.addView(endCtl.root)
         styleCard(timeBox)
@@ -777,7 +987,7 @@ class MainActivity : Activity() {
             Color.argb(90, Color.red(accent), Color.green(accent), Color.blue(accent)))
         summaryText.setPadding(dp(14), dp(12), dp(14), dp(12))
         addCard(mediaBox, summaryText)
-        mediaBox.addView(tv("تبقى الملفات محفوظة في مجلد VideoTool داخل Movies أو Music أو Pictures.", 12f))
+        mediaBox.addView(tv(tr("تبقى الملفات محفوظة في مجلد VideoTool داخل Movies أو Music أو Pictures."), 12f))
 
         // ---- sticky bottom bar content
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
@@ -791,9 +1001,9 @@ class MainActivity : Activity() {
         statusText.visibility = View.GONE
         bottomBar.addView(statusText)
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        startBtn = btn("ابدأ") { startExport() }
+        startBtn = btn(tr("ابدأ")) { startExport() }
         actions.addView(startBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        cancelBtn = btn("إلغاء") { cancelExport() }.apply {
+        cancelBtn = btn(tr("إلغاء")) { cancelExport() }.apply {
             visibility = View.GONE
             background = rounded(Color.rgb(155, 55, 70), 16)
         }
@@ -802,8 +1012,13 @@ class MainActivity : Activity() {
         actions.addView(cancelBtn, cancelLp)
         bottomBar.addView(actions)
 
-        showLightooSplash()
-        updater.check()
+        if (prefs.getBoolean("open_settings", false)) {
+            prefs.edit().remove("open_settings").apply()
+            showSettings()
+        } else {
+            showLightooSplash()
+            updater.check()
+        }
     }
 
     override fun onResume() {
@@ -833,24 +1048,24 @@ class MainActivity : Activity() {
     /** Trim: nothing to choose. Time range lives in timeBox; output keeps the source format. */
     private fun buildTrimPanel(): LinearLayout {
         val p = vbox()
-        p.addView(tv("يُحفظ المقطع بنفس صيغة الفيديو الأصلي وبنفس جودته، بدون إعادة ترميز كلما كان ذلك ممكناً. يبدأ القص من أقرب إطار رئيسي قبل النقطة التي حددتها.", 12f))
+        p.addView(tv(tr("يُحفظ المقطع بنفس صيغة الفيديو الأصلي وبنفس جودته، بدون إعادة ترميز كلما كان ذلك ممكناً. يبدأ القص من أقرب إطار رئيسي قبل النقطة التي حددتها."), 12f))
         return p
     }
 
     /** Compress: aspect ratio, plan (smart / target size / manual) and codec. */
     private fun buildCompressPanel(): LinearLayout {
         val p = vbox()
-        p.addView(tv("نسبة الأبعاد", 15f, true))
+        p.addView(tv(tr("نسبة الأبعاد"), 15f, true))
         cropChips = Chips(cropOpts.map { it.label }, 0) { cropIdx = it; updateSummary() }
         p.addView(cropChips.view)
 
-        p.addView(tv("طريقة الضغط", 15f, true))
-        planChips = Chips(listOf("ذكي تلقائي", "حجم مستهدف", "يدوي"), 0) { planMode = it; refreshUi() }
+        p.addView(tv(tr("طريقة الضغط"), 15f, true))
+        planChips = Chips(listOf(tr("ذكي تلقائي"), tr("حجم مستهدف"), tr("يدوي")), 0) { planMode = it; refreshUi() }
         p.addView(planChips.view)
 
         gTarget = vbox()
         gTarget.addView(EditText(this).apply {
-            hint = "الحجم المطلوب بالميجابايت"
+            hint = tr("الحجم المطلوب بالميجابايت")
             setHintTextColor(muted)
             setTextColor(ink)
             background = rounded(panelSoft, 12)
@@ -869,15 +1084,15 @@ class MainActivity : Activity() {
         p.addView(gTarget)
 
         gManual = vbox()
-        gManual.addView(tv("الدقة", 14f, true))
+        gManual.addView(tv(tr("الدقة"), 14f, true))
         gManual.addView(Chips(manualResLabels, 0) { manualRes = it; updateSummary() }.view)
-        gManual.addView(tv("معدل البت", 14f, true))
+        gManual.addView(tv(tr("معدل البت"), 14f, true))
         gManual.addView(Chips(manualBrLabels, 1) { manualBr = it; updateSummary() }.view)
         p.addView(gManual)
 
         if (hevcOk) {
-            p.addView(tv("ترميز الفيديو", 15f, true))
-            codecChips = Chips(listOf("H.264 متوافق", "H.265 أصغر"), 0) {
+            p.addView(tv(tr("ترميز الفيديو"), 15f, true))
+            codecChips = Chips(listOf(tr("H.264 متوافق"), tr("H.265 أصغر")), 0) {
                 hevc = it == 1
                 updateSummary()
             }
@@ -890,26 +1105,26 @@ class MainActivity : Activity() {
     private fun buildConvertPanel(): LinearLayout {
         val p = vbox()
         vFmtBox = vbox()
-        vFmtBox.addView(tv("تحويل إلى فيديو", 15f, true))
+        vFmtBox.addView(tv(tr("تحويل إلى فيديو"), 15f, true))
         videoFmtChips = Chips(vFormats.map { it.second }, 0) { i -> setConvKey(vFormats[i].first, true) }
         vFmtBox.addView(videoFmtChips.view)
         p.addView(vFmtBox)
 
-        p.addView(tv("تحويل إلى صوت (أو استخراج الصوت من الفيديو)", 15f, true))
+        p.addView(tv(tr("تحويل إلى صوت (أو استخراج الصوت من الفيديو)"), 15f, true))
         audioFmtChips = Chips(aFormats.map { it.second }, 0) { i -> setConvKey(aFormats[i].first, false) }
         audioFmtChips.clear()
         p.addView(audioFmtChips.view)
 
         gVq = vbox()
-        gVq.addView(tv("جودة الفيديو", 15f, true))
-        gVq.addView(Chips(listOf("عالية (قريبة من الأصل)", "متوسطة", "صغيرة الحجم"), 1) {
+        gVq.addView(tv(tr("جودة الفيديو"), 15f, true))
+        gVq.addView(Chips(listOf(tr("عالية (قريبة من الأصل)"), tr("متوسطة"), tr("صغيرة الحجم")), 1) {
             convVq = it
             updateSummary()
         }.view)
         p.addView(gVq)
 
         gM4a = vbox()
-        gM4a.addView(tv("جودة الصوت (kbps)", 15f, true))
+        gM4a.addView(tv(tr("جودة الصوت (kbps)"), 15f, true))
         gM4a.addView(Chips(listOf("64 kbps", "128 kbps", "192 kbps", "256 kbps"), 1) {
             audioKbps = listOf(64, 128, 192, 256)[it]
             updateSummary()
@@ -917,8 +1132,8 @@ class MainActivity : Activity() {
         p.addView(gM4a)
 
         gGif = vbox()
-        gGif.addView(tv("حجم الـ GIF", 15f, true))
-        gGif.addView(Chips(listOf("صغير 320", "متوسط 480", "كبير 640"), 1) {
+        gGif.addView(tv(tr("حجم الـ GIF"), 15f, true))
+        gGif.addView(Chips(listOf(tr("صغير 320"), tr("متوسط 480"), tr("كبير 640")), 1) {
             gifIdx = it
             updateSummary()
         }.view)
@@ -942,11 +1157,11 @@ class MainActivity : Activity() {
     private fun buildEnhancePanel(): LinearLayout {
         val p = vbox()
         enhanceImageBox = vbox()
-        enhanceImageBox.addView(tv("تحسين الصورة", 15f, true))
-        enhanceChips = Chips(listOf("بدون", "خفيف", "قوي"), 1) { enhance = it; updateSummary() }
+        enhanceImageBox.addView(tv(tr("تحسين الصورة"), 15f, true))
+        enhanceChips = Chips(listOf(tr("بدون"), tr("خفيف"), tr("قوي")), 1) { enhance = it; updateSummary() }
         enhanceImageBox.addView(enhanceChips.view)
         p.addView(enhanceImageBox)
-        p.addView(cleanCheck("تنظيف الصوت (تقليل الهمهمة والضوضاء الخفيفة)"))
+        p.addView(cleanCheck(tr("تنظيف الصوت (تقليل الهمهمة والضوضاء الخفيفة)")))
         return p
     }
 
@@ -960,12 +1175,12 @@ class MainActivity : Activity() {
         mediaBox.visibility = View.GONE
         bottomBar.visibility = View.GONE
         status("")
-        startBtn.text = when (key) { "trim" -> "ابدأ القص"; "compress" -> "ابدأ الضغط"; "convert" -> "ابدأ التحويل"; else -> "ابدأ التحسين" }
+        startBtn.text = when (key) { "trim" -> tr("ابدأ القص"); "compress" -> tr("ابدأ الضغط"); "convert" -> tr("ابدأ التحويل"); else -> tr("ابدأ التحسين") }
         val heading = when (key) {
-            "trim" -> "قص الفيديو"
-            "compress" -> "ضغط الفيديو"
-            "convert" -> "تحويل الصيغ واستخراج الصوت"
-            else -> "تحسين الفيديو والصوت"
+            "trim" -> tr("قص الفيديو")
+            "compress" -> tr("ضغط الفيديو")
+            "convert" -> tr("تحويل الصيغ واستخراج الصوت")
+            else -> tr("تحسين الفيديو والصوت")
         }
         (editorHeader.getChildAt(1) as TextView).text = heading
         // Every tool starts from its own clean defaults.
@@ -988,9 +1203,10 @@ class MainActivity : Activity() {
     }
 
     private fun showHome() {
-        if (busy) { toast("انتظر انتهاء المعالجة أولاً"); return }
+        if (busy) { toast(tr("انتظر انتهاء المعالجة أولاً")); return }
         player?.pause()
         mediaBox.visibility = View.GONE
+        settingsPanel.visibility = View.GONE
         bottomBar.visibility = View.GONE
         editorHeader.visibility = View.GONE
         pickButton.visibility = View.GONE
@@ -1028,7 +1244,7 @@ class MainActivity : Activity() {
     private fun load(u: Uri) {
         val s = probe(this, u)
         if (s == null || s.durMs < 1000) {
-            toast("تعذر قراءة الملف أو أنه قصير جداً")
+            toast(tr("تعذر قراءة الملف أو أنه قصير جداً"))
             return
         }
         uri = u
@@ -1064,10 +1280,10 @@ class MainActivity : Activity() {
         if (s.bitrate > 0) addPill("${s.bitrate / 1000} kbps")
         if (srcExt.isNotEmpty()) addPill(srcExt.uppercase())
         val notes = StringBuilder()
-        if (weak) notes.append("جهازك محدود الموارد: الخطة الذكية تحدد الدقة بحد أقصى 720p والتحسين قد يكون بطيئاً.")
+        if (weak) notes.append(tr("جهازك محدود الموارد: الخطة الذكية تحدد الدقة بحد أقصى 720p والتحسين قد يكون بطيئاً."))
         if (!s.hasVideo) {
             if (notes.isNotEmpty()) notes.append("\n")
-            notes.append("ملف صوتي: خيارات الفيديو معطلة.")
+            notes.append(tr("ملف صوتي: خيارات الفيديو معطلة."))
         }
         infoText.text = notes.toString()
         infoText.visibility = if (notes.isEmpty()) View.GONE else View.VISIBLE
@@ -1134,50 +1350,50 @@ class MainActivity : Activity() {
         val durMs = endMs - startMs
         val durS = durMs / 1000f
         val taskLabel = when (activeTool) {
-            "trim" -> "قص الفيديو"
-            "compress" -> "ضغط الفيديو"
-            "convert" -> "تحويل الصيغة"
-            else -> "تحسين الفيديو"
+            "trim" -> tr("قص الفيديو")
+            "compress" -> tr("ضغط الفيديو")
+            "convert" -> tr("تحويل الصيغة")
+            else -> tr("تحسين الفيديو")
         }
-        val sb = StringBuilder("المهمة: $taskLabel\n")
+        val sb = StringBuilder("${L("المهمة", "Task")}: $taskLabel\n")
         when (activeTool) {
             "trim" -> {
-                sb.append("المدة: ${fmtTimeP(durMs)}\n")
+                sb.append("${L("المدة", "Duration")}: ${fmtTimeP(durMs)}\n")
                 val t = muxTargetFor(srcExt, s.hasVideo)
                 if (t != null) {
                     val est = if (s.durMs > 0) s.sizeBytes * durMs / s.durMs else 0L
-                    sb.append("الناتج: نفس الصيغة (.${t.ext}) وبنفس الجودة ≈ ${fmtSize(est)}")
+                    sb.append(L("الناتج: نفس الصيغة (.${t.ext}) وبنفس الجودة ≈ ${fmtSize(est)}", "Output: same format (.${t.ext}) and same quality ≈ ${fmtSize(est)}"))
                 } else {
-                    sb.append("صيغة هذا الملف (.${srcExt.ifEmpty { "؟" }}) لا يمكن قصها مباشرة على الجهاز، سيُحفظ المقطع بصيغة ${if (s.hasVideo) "MP4" else "M4A"}.")
+                    sb.append(L("صيغة هذا الملف (.${srcExt.ifEmpty { "؟" }}) لا يمكن قصها مباشرة على الجهاز، سيُحفظ المقطع بصيغة ${if (s.hasVideo) "MP4" else "M4A"}.", "This file's format (.${srcExt.ifEmpty { "?" }}) can't be trimmed directly on this device; the clip will be saved as ${if (s.hasVideo) "MP4" else "M4A"}."))
                 }
             }
             "convert" -> {
                 val label = (vFormats + aFormats).firstOrNull { it.first == convKey }?.second ?: convKey
-                sb.append("التحويل إلى: $label\n")
+                sb.append(L("التحويل إلى: $label\n", "Convert to: $label\n"))
                 when (convKey) {
-                    "gif" -> sb.append("المدة: ${fmtTimeP(minOf(durMs, GIF_MAX_SECONDS * 1000L))} (الحد الأقصى $GIF_MAX_SECONDS ثانية) • 10 إطارات/ثانية")
-                    "wav" -> sb.append("غير مضغوط ≈ ${fmtSize(176_400L * s.durMs / 1000)}")
-                    "aiff" -> sb.append("غير مضغوط ≈ ${fmtSize(176_400L * s.durMs / 1000)}")
-                    "m4a", "aac", "opus" -> sb.append("≈ ${fmtSize(audioKbps * 125L * s.durMs / 1000)} عند $audioKbps kbps")
+                    "gif" -> sb.append(L("المدة: ${fmtTimeP(minOf(durMs, GIF_MAX_SECONDS * 1000L))} (الحد الأقصى $GIF_MAX_SECONDS ثانية) • 10 إطارات/ثانية", "Duration: ${fmtTimeP(minOf(durMs, GIF_MAX_SECONDS * 1000L))} (max $GIF_MAX_SECONDS s) • 10 fps"))
+                    "wav" -> sb.append(L("غير مضغوط ≈ ${fmtSize(176_400L * s.durMs / 1000)}", "Uncompressed ≈ ${fmtSize(176_400L * s.durMs / 1000)}"))
+                    "aiff" -> sb.append(L("غير مضغوط ≈ ${fmtSize(176_400L * s.durMs / 1000)}", "Uncompressed ≈ ${fmtSize(176_400L * s.durMs / 1000)}"))
+                    "m4a", "aac", "opus" -> sb.append(L("≈ ${fmtSize(audioKbps * 125L * s.durMs / 1000)} عند $audioKbps kbps", "≈ ${fmtSize(audioKbps * 125L * s.durMs / 1000)} at $audioKbps kbps"))
                     else -> {
                         val vb = convVideoBitrate(s, convKey)
-                        sb.append("≈ ${fmtSize((vb + 96_000L) * s.durMs / 8000L)} • بنفس الأبعاد الأصلية")
+                        sb.append(L("≈ ${fmtSize((vb + 96_000L) * s.durMs / 8000L)} • بنفس الأبعاد الأصلية", "≈ ${fmtSize((vb + 96_000L) * s.durMs / 8000L)} • same dimensions as the original"))
                     }
                 }
             }
             else -> {
-                sb.append("المدة: ${fmtTimeP(durMs)}\n")
+                sb.append("${L("المدة", "Duration")}: ${fmtTimeP(durMs)}\n")
                 if (!s.hasVideo) {
-                    sb.append("ملف صوتي: سيُحفظ بصيغة M4A")
+                    sb.append(tr("ملف صوتي: سيُحفظ بصيغة M4A"))
                 } else {
                     val p = currentPlan()
                     val (ow, oh) = outSize(s)
                     val fw = if (p.th > 0) ((ow.toLong() * p.th / oh).toInt() and 1.inv()) else ow
                     val fh = if (p.th > 0) p.th else oh
                     val est = ((p.vb + 96_000L) * durS / 8f).toLong()
-                    sb.append("الناتج: ${fw}x$fh • ${p.vb / 1000} kbps • ${if (hevc) "H.265" else "H.264"} • ≈ ${fmtSize(est)}")
+                    sb.append("${L("الناتج", "Output")}: ${fw}x$fh • ${p.vb / 1000} kbps • ${if (hevc) "H.265" else "H.264"} • ≈ ${fmtSize(est)}")
                     if (p.note.isNotEmpty()) sb.append("\n${p.note}")
-                    if (s.bitrate in 1..1_200_000 && planMode == 0 && activeTool == "compress") sb.append("\nالفيديو مضغوط أصلاً، لن يتغير حجمه كثيراً.")
+                    if (s.bitrate in 1..1_200_000 && planMode == 0 && activeTool == "compress") sb.append(tr("\nالفيديو مضغوط أصلاً، لن يتغير حجمه كثيراً."))
                 }
             }
         }
@@ -1192,7 +1408,7 @@ class MainActivity : Activity() {
             checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
         ) {
             requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), 7)
-            toast("اسمح بالتخزين ثم اضغط ابدأ مرة ثانية")
+            toast(tr("اسمح بالتخزين ثم اضغط ابدأ مرة ثانية"))
             return
         }
         cancelled = false
@@ -1209,7 +1425,7 @@ class MainActivity : Activity() {
         val s = src ?: return
         val u = uri ?: return
         setBusy(true)
-        status("جاري القص بنفس الصيغة والجودة...")
+        status(tr("جاري القص بنفس الصيغة والجودة..."))
         val ext = srcExt
         Thread {
             val target = muxTargetFor(ext, s.hasVideo)
@@ -1239,7 +1455,7 @@ class MainActivity : Activity() {
     private fun trimReencode() {
         val s = src ?: return
         val u = uri ?: return
-        pendingNote = "تعذر القص بنفس الصيغة الأصلية فتم الحفظ بصيغة ${if (s.hasVideo) "MP4" else "M4A"}"
+        pendingNote = L("تعذر القص بنفس الصيغة الأصلية فتم الحفظ بصيغة ${if (s.hasVideo) "MP4" else "M4A"}", "Couldn't trim in the original format, so it was saved as ${if (s.hasVideo) "MP4" else "M4A"}")
         if (!s.hasVideo) { exportM4a(192); return }
         val item = MediaItem.Builder().setUri(u).setClippingConfiguration(clip()).build()
         val vb = maxOf(s.bitrate - 128_000L, 500_000L).coerceAtMost(30_000_000L).toInt()
@@ -1267,7 +1483,7 @@ class MainActivity : Activity() {
 
     private fun convertVideo(s: SrcInfo) {
         val u = uri ?: return
-        if (!s.hasVideo) { toast("هذا الملف صوتي فقط"); return }
+        if (!s.hasVideo) { toast(tr("هذا الملف صوتي فقط")); return }
         val hevcOut = convKey == "mp4_h265"
         val vb = convVideoBitrate(s, convKey)
         val edited = EditedMediaItem.Builder(MediaItem.fromUri(u))
@@ -1283,7 +1499,7 @@ class MainActivity : Activity() {
             )
         if (convKey == "3gp" && Build.VERSION.SDK_INT >= 26) {
             runTransformer(tb, edited, "mp4", "video/mp4", 0, null) { mp4 ->
-                status("جاري التحويل إلى 3GP...")
+                status(tr("جاري التحويل إلى 3GP..."))
                 Thread {
                     val out = File(cacheDir, "vt_${System.nanoTime()}.3gp")
                     tempExtra = out
@@ -1292,7 +1508,7 @@ class MainActivity : Activity() {
                         { }, { cancelled })
                     mp4.delete()
                     if (cancelled) { out.delete(); return@Thread }
-                    if (!ok) { out.delete(); ui.post { fail("تعذر إنشاء ملف 3GP على هذا الجهاز") }; return@Thread }
+                    if (!ok) { out.delete(); ui.post { fail(tr("تعذر إنشاء ملف 3GP على هذا الجهاز")) }; return@Thread }
                     tempExtra = null
                     finishOk(out, "3gp", "video/3gpp", 0)
                 }.start()
@@ -1304,17 +1520,17 @@ class MainActivity : Activity() {
 
     private fun convertGif(s: SrcInfo) {
         val u = uri ?: return
-        if (!s.hasVideo) { toast("هذا الملف صوتي فقط"); return }
+        if (!s.hasVideo) { toast(tr("هذا الملف صوتي فقط")); return }
         val width = listOf(320, 480, 640)[gifIdx]
         setBusy(true)
-        status("جاري إنشاء GIF...")
+        status(tr("جاري إنشاء GIF..."))
         Thread {
             val out = File(cacheDir, "vt_${System.nanoTime()}.gif")
             tempOut = out
             val ok = videoToGif(this, u, startMs * 1000L, endMs * 1000L, width, out,
                 { p -> ui.post { progress.progress = (p * 100).toInt() } }, { cancelled })
             if (cancelled) { out.delete(); return@Thread }
-            if (!ok) { out.delete(); ui.post { fail("فشل إنشاء GIF") }; return@Thread }
+            if (!ok) { out.delete(); ui.post { fail(tr("فشل إنشاء GIF")) }; return@Thread }
             finishOk(out, "gif", "image/gif", 2)
         }.start()
     }
@@ -1337,7 +1553,7 @@ class MainActivity : Activity() {
                 val ok = m4aToAdts(m4a, out) { cancelled }
                 m4a.delete()
                 if (cancelled) { out.delete(); return@Thread }
-                if (!ok) { out.delete(); ui.post { fail("فشل التحويل إلى AAC") }; return@Thread }
+                if (!ok) { out.delete(); ui.post { fail(tr("فشل التحويل إلى AAC")) }; return@Thread }
                 tempExtra = null
                 finishOk(out, "aac", "audio/aac", 1)
             }.start()
@@ -1350,14 +1566,14 @@ class MainActivity : Activity() {
         val ext = if (key == "opus") "ogg" else "aiff"
         val mime = if (key == "opus") "audio/ogg" else "audio/aiff"
         setBusy(true)
-        status("جاري التحويل...")
+        status(tr("جاري التحويل..."))
         Thread {
             val wav = File(cacheDir, "vt_${System.nanoTime()}.wav")
             tempExtra = wav
             val ok1 = decodeToWav(this, u, startMs * 1000L, endMs * 1000L, wav,
                 { p -> ui.post { progress.progress = (p * 50).toInt() } }, { cancelled })
             if (cancelled) { wav.delete(); return@Thread }
-            if (!ok1) { wav.delete(); ui.post { fail("فشل التحويل: الصيغة غير مدعومة على هذا الجهاز") }; return@Thread }
+            if (!ok1) { wav.delete(); ui.post { fail(tr("فشل التحويل: الصيغة غير مدعومة على هذا الجهاز")) }; return@Thread }
             val out = File(cacheDir, "vt_${System.nanoTime()}.$ext")
             tempOut = out
             val prog = { p: Float -> ui.post { progress.progress = 50 + (p * 50).toInt() }; Unit }
@@ -1366,7 +1582,7 @@ class MainActivity : Activity() {
             wav.delete()
             tempExtra = null
             if (cancelled) { out.delete(); return@Thread }
-            if (!ok2) { out.delete(); ui.post { fail("فشل التحويل: هذه الصيغة غير مدعومة على جهازك") }; return@Thread }
+            if (!ok2) { out.delete(); ui.post { fail(tr("فشل التحويل: هذه الصيغة غير مدعومة على جهازك")) }; return@Thread }
             finishOk(out, ext, mime, 1)
         }.start()
     }
@@ -1437,7 +1653,7 @@ class MainActivity : Activity() {
         val s = startMs * 1000L
         val e = endMs * 1000L
         setBusy(true)
-        status("جاري التحويل إلى WAV...")
+        status(tr("جاري التحويل إلى WAV..."))
         Thread {
             val out = File(cacheDir, "vt_${System.nanoTime()}.wav")
             tempOut = out
@@ -1445,7 +1661,7 @@ class MainActivity : Activity() {
             if (cancelled) { out.delete(); return@Thread }
             if (!ok) {
                 out.delete()
-                ui.post { fail("فشل التحويل: الصيغة غير مدعومة على هذا الجهاز") }
+                ui.post { fail(tr("فشل التحويل: الصيغة غير مدعومة على هذا الجهاز")) }
                 return@Thread
             }
             finishOk(out, "wav", "audio/x-wav", 1)
@@ -1472,20 +1688,20 @@ class MainActivity : Activity() {
                 out.delete()
                 if (cancelled) return
                 if (fallback != null) {
-                    status("القص السريع غير مدعوم لهذا الملف، جاري المعالجة العادية...")
+                    status(tr("القص السريع غير مدعوم لهذا الملف، جاري المعالجة العادية..."))
                     ui.post { fallback() }
                 } else {
-                    fail("فشل: ${exportException.errorCodeName}\n${exportException.message}")
+                    fail("${tr("فشل")}: ${exportException.errorCodeName}\n${exportException.message}")
                 }
             }
         }).build()
         transformer = t
         setBusy(true)
-        status("جاري المعالجة...")
+        status(tr("جاري المعالجة..."))
         try {
             t.start(edited, out.absolutePath)
         } catch (e: Exception) {
-            fail("تعذر البدء: ${e.message}")
+            fail(L("تعذر البدء: ${e.message}", "Couldn't start: ${e.message}"))
             return
         }
         val holder = ProgressHolder()
@@ -1501,7 +1717,7 @@ class MainActivity : Activity() {
     }
 
     private fun finishOk(out: File, ext: String, mime: String, kind: Int) {
-        ui.post { status("جاري الحفظ في المعرض...") }
+        ui.post { status(tr("جاري الحفظ في المعرض...")) }
         val customName = nameInput.text?.toString()
         Thread {
             val ok = try { saveOutput(this, out, mime, kind, ext, customName) } catch (e: Exception) { false }
@@ -1515,8 +1731,8 @@ class MainActivity : Activity() {
                 val note = if (pendingNote.isNotEmpty()) "\n$pendingNote" else ""
                 pendingNote = ""
                 status(
-                    if (ok) "تم الحفظ ✓ ($folder)\nالأصلي ${fmtSize(orig)} ← الناتج ${fmtSize(size)}$note"
-                    else "فشل الحفظ في المعرض"
+                    if (ok) L("تم الحفظ ✓ ($folder)\nالأصلي ${fmtSize(orig)} ← الناتج ${fmtSize(size)}$note", "Saved ✓ ($folder)\nOriginal ${fmtSize(orig)} → Output ${fmtSize(size)}$note")
+                    else tr("فشل الحفظ في المعرض")
                 )
             }
         }.start()
@@ -1536,7 +1752,7 @@ class MainActivity : Activity() {
         tempOut?.delete()
         tempExtra?.delete()
         setBusy(false)
-        status("تم الإلغاء")
+        status(tr("تم الإلغاء"))
     }
 
     private fun setBusy(b: Boolean) {

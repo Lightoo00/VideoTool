@@ -29,8 +29,8 @@ data class Plan(val th: Int, val vb: Int, val note: String)
 
 data class CropOpt(val label: String, val ratio: Float?)
 
-val cropOpts = listOf(
-    CropOpt("بدون", null),
+val cropOpts get() = listOf(
+    CropOpt(tr("بدون"), null),
     CropOpt("1:1", 1f),
     CropOpt("16:9", 16f / 9f),
     CropOpt("9:16", 9f / 16f),
@@ -39,7 +39,7 @@ val cropOpts = listOf(
     CropOpt("21:9", 21f / 9f),
 )
 
-val manualResLabels = listOf("أصلي", "1080p", "720p", "480p", "360p", "240p")
+val manualResLabels get() = listOf(tr("أصلي"), "1080p", "720p", "480p", "360p", "240p")
 val manualResShort = listOf(0, 1080, 720, 480, 360, 240)
 val manualBrLabels = listOf("6 Mbps", "3 Mbps", "1.5 Mbps", "800 kbps", "400 kbps")
 val manualBrValues = listOf(6_000_000, 3_000_000, 1_500_000, 800_000, 400_000)
@@ -121,7 +121,7 @@ fun smartPlan(s: SrcInfo, ow: Int, oh: Int, durS: Float, hevc: Boolean, weak: Bo
         val srcV = max(s.bitrate - audioBps, 300_000L)
         if (vb > srcV) {
             vb = srcV
-            note = "الحجم المطلوب أكبر من الأصلي، تم تقليله تلقائياً"
+            note = tr("الحجم المطلوب أكبر من الأصلي، تم تقليله تلقائياً")
         }
     } else {
         vb = (max(s.bitrate - audioBps, 300_000L) * (if (hevc) 0.35 else 0.5)).toLong()

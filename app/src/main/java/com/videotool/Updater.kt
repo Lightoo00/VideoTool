@@ -78,7 +78,7 @@ class Updater(
                     if (remoteCode != null && remoteCode > localCode) {
                         if (apkUrl.isNullOrBlank()) {
                             onClear()
-                            toast("يوجد تحديث جديد، لكن ملف APK غير موجود في إصدار GitHub الأخير.")
+                            toast(tr("يوجد تحديث جديد، لكن ملف APK غير موجود في إصدار GitHub الأخير."))
                         } else {
                             requiredUrl = apkUrl
                             showDialog()
@@ -91,7 +91,7 @@ class Updater(
                 // GitHub unreachable: allow offline use.
                 ui.post {
                     onClear()
-                    toast("تعذر فحص التحديثات الآن. يمكنك المحاولة عند توفر الإنترنت.")
+                    toast(tr("تعذر فحص التحديثات الآن. يمكنك المحاولة عند توفر الإنترنت."))
                 }
             }
         }.start()
@@ -116,7 +116,7 @@ class Updater(
             setPadding(dp(22), dp(12), dp(22), dp(8))
         }
         panel.addView(TextView(act).apply {
-            text = "يتوفر تحديث جديد من LIGHTOO، وهو مطلوب لمتابعة استخدام VideoTool."
+            text = tr("يتوفر تحديث جديد من LIGHTOO، وهو مطلوب لمتابعة استخدام VideoTool.")
             textSize = 15f
             setTextColor(ink())
         })
@@ -128,7 +128,7 @@ class Updater(
         panel.addView(bar, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(12)).apply { topMargin = dp(18) })
         val statusTv = TextView(act).apply {
-            text = if (downloadedUri != null) "اكتمل تحميل التحديث. اضغط تثبيت للمتابعة." else "جاهز لبدء التنزيل"
+            text = if (downloadedUri != null) tr("اكتمل تحميل التحديث. اضغط تثبيت للمتابعة.") else tr("جاهز لبدء التنزيل")
             textSize = 13f
             setTextColor(muted())
             setPadding(0, dp(10), 0, dp(8))
@@ -136,7 +136,7 @@ class Updater(
         statusView = statusTv
         panel.addView(statusTv)
         val installBtn = Button(act).apply {
-            text = "تثبيت التحديث"
+            text = tr("تثبيت التحديث")
             isAllCaps = false
             visibility = if (downloadedUri != null) View.VISIBLE else View.GONE
             setOnClickListener { install() }
@@ -145,11 +145,11 @@ class Updater(
         panel.addView(installBtn)
 
         val d = AlertDialog.Builder(act)
-            .setTitle("تحديث VideoTool")
+            .setTitle(tr("تحديث VideoTool"))
             .setView(panel)
             .setCancelable(false)
-            .setNegativeButton("خروج", null)
-            .setPositiveButton("بدء التحميل", null)
+            .setNegativeButton(tr("خروج"), null)
+            .setPositiveButton(tr("بدء التحميل"), null)
             .create()
         d.setCanceledOnTouchOutside(false)
         d.setOnShowListener {
@@ -184,7 +184,7 @@ class Updater(
     private fun download() {
         val url = requiredUrl ?: return
         downloading = true
-        statusView?.text = "جارٍ الاتصال بخادم التحديث..."
+        statusView?.text = tr("جارٍ الاتصال بخادم التحديث...")
         Thread {
             var conn: java.net.HttpURLConnection? = null
             try {
@@ -216,20 +216,20 @@ class Updater(
                                 ui.post {
                                     progress?.isIndeterminate = pct < 0
                                     if (pct >= 0) progress?.progress = pct
-                                    statusView?.text = if (pct >= 0) "جارٍ تحميل الإصدار الجديد... $pct%"
-                                    else "جارٍ تحميل الإصدار الجديد... $kb KB"
+                                    statusView?.text = if (pct >= 0) L("جارٍ تحميل الإصدار الجديد... $pct%", "Downloading the new version... $pct%")
+                                    else L("جارٍ تحميل الإصدار الجديد... $kb KB", "Downloading the new version... $kb KB")
                                 }
                             }
                         }
                         output.flush()
                     }
                 }
-                if (!apk.exists() || apk.length() < 1024) throw IllegalStateException("ملف التحديث غير مكتمل")
+                if (!apk.exists() || apk.length() < 1024) throw IllegalStateException(tr("ملف التحديث غير مكتمل"))
                 @Suppress("DEPRECATION")
                 val info = act.packageManager.getPackageArchiveInfo(apk.absolutePath, 0)
                 if (info == null || info.packageName != act.packageName) {
                     apk.delete()
-                    throw IllegalStateException("ملف التحديث تالف أو لا يخص التطبيق")
+                    throw IllegalStateException(tr("ملف التحديث تالف أو لا يخص التطبيق"))
                 }
                 val uri = FileProvider.getUriForFile(act, "${act.packageName}.fileprovider", apk)
                 ui.post {
@@ -237,7 +237,7 @@ class Updater(
                     downloading = false
                     progress?.isIndeterminate = false
                     progress?.progress = 100
-                    statusView?.text = "اكتمل تحميل التحديث. اضغط تثبيت للمتابعة."
+                    statusView?.text = tr("اكتمل تحميل التحديث. اضغط تثبيت للمتابعة.")
                     installButton?.visibility = View.VISIBLE
                     dialog?.getButton(AlertDialog.BUTTON_POSITIVE)?.visibility = View.GONE
                 }
@@ -246,9 +246,9 @@ class Updater(
                     downloading = false
                     progress?.isIndeterminate = false
                     progress?.progress = 0
-                    statusView?.text = "فشل تحميل التحديث: ${e.message ?: "خطأ غير معروف"}"
+                    statusView?.text = L("فشل تحميل التحديث: ${e.message ?: "خطأ غير معروف"}", "Update download failed: ${e.message ?: "unknown error"}")
                     dialog?.getButton(AlertDialog.BUTTON_POSITIVE)?.apply {
-                        text = "إعادة المحاولة"
+                        text = tr("إعادة المحاولة")
                         isEnabled = true
                     }
                 }
@@ -266,7 +266,7 @@ class Updater(
             }
             act.startActivity(i)
         } catch (e: Exception) {
-            toast("تعذر فتح مثبت التحديث: ${e.message}")
+            toast(L("تعذر فتح مثبت التحديث: ${e.message}", "Couldn't open the update installer: ${e.message}"))
         }
     }
 }
