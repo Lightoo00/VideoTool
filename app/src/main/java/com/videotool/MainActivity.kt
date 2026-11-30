@@ -395,7 +395,6 @@ class MainActivity : Activity() {
             .create()
         dialog.show()
         dialog.window?.setBackgroundDrawable(rounded(panel, 20))
-        dialog.findViewById<TextView>(android.R.id.alertTitle)?.setTextColor(ink)
         dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(accent)
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.setTextColor(muted)
         dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(muted)
