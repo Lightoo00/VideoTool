@@ -116,7 +116,12 @@ class MainActivity : Activity() {
     private var player: ExoPlayer? = null
     private lateinit var homePanel: LinearLayout
     private lateinit var editorHeader: LinearLayout
-    private lateinit var pickButton: Button
+    private lateinit var pickButton: LinearLayout
+    private lateinit var pickTitle: TextView
+    private lateinit var pickHint: TextView
+    private lateinit var heroBox: View
+    private lateinit var bottomBar: LinearLayout
+    private lateinit var infoRow: LinearLayout
     private var activeTool = "trim"
     private val updater by lazy {
         Updater(
@@ -191,9 +196,38 @@ class MainActivity : Activity() {
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density * if (compactUi) 0.92f else 1f).toInt()
 
-    private fun rounded(color: Int, radius: Int = 18) = GradientDrawable().apply {
+    private val outline: Int get() = if (themeMode == "light") Color.rgb(222, 228, 240) else Color.argb(40, 255, 255, 255)
+
+    private fun rounded(color: Int, radius: Int = 18, stroke: Int = 0) = GradientDrawable().apply {
         setColor(color)
         cornerRadius = dp(radius).toFloat()
+        if (stroke != 0) setStroke(dp(1).coerceAtLeast(1), stroke)
+    }
+
+    private fun styleCard(v: LinearLayout) {
+        v.background = rounded(panel, 20, outline)
+        v.setPadding(dp(14), dp(6), dp(14), dp(14))
+    }
+
+    private fun addCard(parent: LinearLayout, v: View) {
+        val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        lp.topMargin = dp(12)
+        parent.addView(v, lp)
+    }
+
+    private fun pill(t: String) = TextView(this).apply {
+        text = t
+        textSize = 12f
+        setTextColor(ink)
+        background = rounded(panelSoft, 14)
+        setPadding(dp(10), dp(5), dp(10), dp(5))
+    }
+
+    private fun setPickCompact(on: Boolean) {
+        pickHint.visibility = if (on) View.GONE else View.VISIBLE
+        pickTitle.text = if (on) "⟳  تغيير الملف" else "اختر فيديو أو ملف صوت"
+        val v = if (on) 10 else 26
+        pickButton.setPadding(dp(16), dp(v), dp(16), dp(v))
     }
 
     private fun gradient(): GradientDrawable {
@@ -221,7 +255,7 @@ class MainActivity : Activity() {
         isAllCaps = false
         setTextColor(Color.WHITE)
         background = gradient()
-        minHeight = dp(52)
+        minHeight = dp(54)
         setPadding(dp(16), dp(8), dp(16), dp(8))
         elevation = dp(2).toFloat()
         setOnClickListener { onClick() }
@@ -233,31 +267,66 @@ class MainActivity : Activity() {
 
     private fun toast(m: String) = Toast.makeText(this, m, Toast.LENGTH_LONG).show()
 
-    private fun status(m: String) { statusText.text = m }
+    private fun status(m: String) {
+        statusText.text = m
+        statusText.visibility = if (m.isBlank()) View.GONE else View.VISIBLE
+        statusText.setTextColor(when {
+            m.startsWith("تم الحفظ") -> Color.rgb(72, 199, 142)
+            m.startsWith("فشل") || m.startsWith("تعذر") -> Color.rgb(240, 100, 110)
+            else -> ink
+        })
+    }
 
-    private inner class Chips(labels: List<String>, initial: Int, onSel: (Int) -> Unit) {
-        private val ids = labels.map { View.generateViewId() }
-        val rg = RadioGroup(this@MainActivity).apply { orientation = RadioGroup.HORIZONTAL }
-        val view = HorizontalScrollView(this@MainActivity)
+    private inner class Chips(labels: List<String>, initial: Int, private val onSel: (Int) -> Unit) {
+        private var selected = -1
+        private val pills = ArrayList<TextView>()
+        val view = HorizontalScrollView(this@MainActivity).apply { isHorizontalScrollBarEnabled = false }
 
         init {
+            val row = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(4), 0, dp(6))
+            }
             labels.forEachIndexed { i, l ->
-                rg.addView(RadioButton(this@MainActivity).apply {
-                    id = ids[i]
+                val t = TextView(this@MainActivity).apply {
                     text = l
                     textSize = 13f
-                    setTextColor(ink)
-                    buttonTintList = ColorStateList.valueOf(accent)
-                    setPadding(dp(7), dp(6), dp(10), dp(6))
-                })
+                    gravity = Gravity.CENTER
+                    setPadding(dp(15), dp(10), dp(15), dp(10))
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener { if (!busy) select(i) }
+                }
+                val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                lp.marginEnd = dp(8)
+                row.addView(t, lp)
+                pills.add(t)
             }
-            rg.check(ids[initial])
-            rg.setOnCheckedChangeListener { _, id -> val i = ids.indexOf(id); if (i >= 0) onSel(i) }
-            view.addView(rg)
+            view.addView(row)
+            selected = initial
+            paint()
         }
 
-        fun select(i: Int) = rg.check(ids[i])
-        fun clear() = rg.clearCheck()
+        private fun paint() {
+            pills.forEachIndexed { i, t ->
+                val on = i == selected
+                t.background = if (on) rounded(accent, 20) else rounded(panelSoft, 20, outline)
+                t.setTextColor(if (on) Color.WHITE else ink)
+                t.setTypeface(null, if (on) Typeface.BOLD else Typeface.NORMAL)
+            }
+        }
+
+        fun select(i: Int) {
+            if (i == selected) return
+            selected = i
+            paint()
+            onSel(i)
+        }
+
+        fun clear() {
+            selected = -1
+            paint()
+        }
     }
 
     private inner class TimeCtl(val title: String, val isStart: Boolean) {
@@ -451,35 +520,75 @@ class MainActivity : Activity() {
             window.decorView.systemUiVisibility = if (themeMode == "light") View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR else 0
         }
 
-        val root = vbox().apply {
-            setPadding(dp(18), dp(20), dp(18), dp(28))
-            setBackgroundColor(bg)
+        val outer = vbox().apply { setBackgroundColor(bg) }
+
+        // ---- top bar (tool pages only): back + title
+        editorHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            setPadding(dp(14), dp(12), dp(18), dp(6))
         }
+        val rtl = resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
+        val backBtn = TextView(this).apply {
+            text = if (rtl) "→" else "←"
+            textSize = 22f
+            gravity = Gravity.CENTER
+            setTextColor(ink)
+            background = rounded(panelSoft, 14, outline)
+            isClickable = true
+            isFocusable = true
+            contentDescription = "رجوع"
+            setOnClickListener { showHome() }
+        }
+        editorHeader.addView(backBtn, LinearLayout.LayoutParams(dp(44), dp(44)))
+        editorHeader.addView(TextView(this).apply {
+            text = ""
+            textSize = 19f
+            setTextColor(ink)
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(dp(12), 0, 0, 0)
+        })
+        outer.addView(editorHeader)
+
+        val root = vbox().apply { setPadding(dp(18), dp(14), dp(18), dp(24)) }
         val scroll = ScrollView(this).apply {
             setBackgroundColor(bg)
             isFillViewport = true
             clipToPadding = false
             addView(root)
         }
-        setContentView(scroll)
+        outer.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
-        // Branded header
+        // ---- sticky action bar (shown when a file is loaded)
+        bottomBar = vbox().apply {
+            visibility = View.GONE
+            background = rounded(panel, 22, outline)
+            setPadding(dp(16), dp(10), dp(16), dp(12))
+        }
+        val bbParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        bbParams.setMargins(dp(10), dp(4), dp(10), dp(10))
+        outer.addView(bottomBar, bbParams)
+        setContentView(outer)
+
+        // ---- Branded header (home only)
         val hero = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = gradient()
-            setPadding(dp(16), dp(18), dp(16), dp(18))
+            setPadding(dp(16), dp(16), dp(16), dp(16))
         }
+        heroBox = hero
         val logo = ImageView(this).apply {
             setImageResource(com.videotool.R.mipmap.ic_launcher)
             contentDescription = "VideoTool app icon"
             scaleType = ImageView.ScaleType.FIT_CENTER
         }
-        hero.addView(logo, LinearLayout.LayoutParams(dp(66), dp(66)))
+        hero.addView(logo, LinearLayout.LayoutParams(dp(60), dp(60)))
         val brandText = vbox().apply { setPadding(dp(13), 0, 0, 0) }
         brandText.addView(TextView(this).apply {
             text = "VideoTool"
-            textSize = 25f
+            textSize = 24f
             setTextColor(Color.WHITE)
             setTypeface(typeface, Typeface.BOLD)
         })
@@ -491,7 +600,7 @@ class MainActivity : Activity() {
         hero.addView(brandText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         val settingsButton = TextView(this).apply {
             text = "⚙"
-            textSize = 25f
+            textSize = 24f
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
             background = rounded(Color.argb(48, 255, 255, 255), 14)
@@ -500,82 +609,135 @@ class MainActivity : Activity() {
             contentDescription = "الإعدادات والتخصيص"
             setOnClickListener { showSettings() }
         }
-        hero.addView(settingsButton, LinearLayout.LayoutParams(dp(48), dp(48)))
+        hero.addView(settingsButton, LinearLayout.LayoutParams(dp(46), dp(46)))
         root.addView(hero)
-        addGap(root, 14)
-        homePanel = vbox().apply {
-            background = rounded(panel, 22)
-            setPadding(dp(15), dp(14), dp(15), dp(16))
-        }
-        homePanel.addView(tv("مركز أدوات الفيديو", 21f, true))
-        homePanel.addView(tv("اختر المهمة التي تريد تنفيذها، وستفتح لك صفحة مخصصة لها.", 13f))
-        addGap(homePanel, 8)
-        fun toolCard(icon: String, title: String, subtitle: String, color: Int, key: String) {
-            val card = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                background = rounded(panelSoft, 16)
-                setPadding(dp(14), dp(13), dp(14), dp(13))
+
+        // ---- Home: 2x2 grid of tool tiles
+        homePanel = vbox()
+        homePanel.addView(tv("ماذا تريد أن تفعل؟", 21f, true))
+        homePanel.addView(tv("اختر أداة، ثم اختر الملف الذي تريد العمل عليه.", 13f))
+        fun tile(icon: String, title: String, subtitle: String, color: Int, key: String): View {
+            val card = vbox().apply {
+                background = rounded(panel, 20, outline)
+                setPadding(dp(14), dp(14), dp(14), dp(14))
+                minimumHeight = dp(138)
                 isClickable = true
                 isFocusable = true
                 setOnClickListener { openTool(key) }
             }
-            val mark = TextView(this).apply {
+            card.addView(TextView(this).apply {
                 text = icon
-                textSize = 25f
+                textSize = 24f
                 gravity = Gravity.CENTER
                 setTextColor(color)
-                background = rounded(Color.argb(35, Color.red(color), Color.green(color), Color.blue(color)), 12)
-            }
-            card.addView(mark, LinearLayout.LayoutParams(dp(52), dp(52)))
-            val labels = vbox().apply { setPadding(dp(12), 0, 0, 0) }
-            labels.addView(TextView(this@MainActivity).apply { text = title; textSize = 16f; setTextColor(ink); setTypeface(typeface, Typeface.BOLD) })
-            labels.addView(TextView(this@MainActivity).apply { text = subtitle; textSize = 12f; setTextColor(muted) })
-            card.addView(labels, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            card.addView(TextView(this).apply { text = "›"; textSize = 28f; setTextColor(muted) })
+                background = rounded(Color.argb(38, Color.red(color), Color.green(color), Color.blue(color)), 14)
+            }, LinearLayout.LayoutParams(dp(50), dp(50)))
+            card.addView(TextView(this).apply {
+                text = title
+                textSize = 16f
+                setTextColor(ink)
+                setTypeface(typeface, Typeface.BOLD)
+                setPadding(0, dp(12), 0, dp(2))
+            })
+            card.addView(TextView(this).apply {
+                text = subtitle
+                textSize = 12f
+                setTextColor(muted)
+                setLineSpacing(dp(2).toFloat(), 1f)
+            })
+            return card
+        }
+        fun tileRow(a: View, b: View) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val la = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = dp(6) }
+            val lb = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply { marginStart = dp(6) }
+            row.addView(a, la)
+            row.addView(b, lb)
             val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            lp.topMargin = dp(9)
-            homePanel.addView(card, lp)
+            lp.topMargin = dp(12)
+            homePanel.addView(row, lp)
         }
-        toolCard("✂", "قص الفيديو", "تحديد البداية والنهاية وقص المقطع", Color.rgb(255, 184, 77), "trim")
-        toolCard("▣", "ضغط الفيديو", "تقليل الحجم والتحكم بالدقة والجودة", Color.rgb(63, 180, 255), "compress")
-        toolCard("⇄", "تحويل الصيغ", "تحويل الفيديو أو استخراج الصوت", Color.rgb(91, 218, 164), "convert")
-        toolCard("✦", "تحسين الفيديو", "تحسين الصورة وتنظيف الصوت", Color.rgb(185, 132, 255), "enhance")
-        root.addView(homePanel)
+        tileRow(
+            tile("✂", "قص الفيديو", "حدد البداية والنهاية، ويُحفظ بنفس الصيغة والجودة", Color.rgb(255, 184, 77), "trim"),
+            tile("▣", "ضغط الفيديو", "قلل الحجم مع التحكم بالدقة والجودة", Color.rgb(63, 180, 255), "compress"),
+        )
+        tileRow(
+            tile("⇄", "تحويل الصيغ", "حوّل الفيديو أو الصوت إلى صيغ متعددة", Color.rgb(91, 218, 164), "convert"),
+            tile("✦", "تحسين", "تحسين الصورة وتنظيف الصوت", Color.rgb(185, 132, 255), "enhance"),
+        )
+        val homeParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        homeParams.topMargin = dp(14)
+        root.addView(homePanel, homeParams)
 
-        editorHeader = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+        // ---- file picker (dashed drop-zone style)
+        pickButton = vbox().apply {
             visibility = View.GONE
+            gravity = Gravity.CENTER
+            isClickable = true
+            isFocusable = true
+            background = GradientDrawable().apply {
+                setColor(Color.argb(18, Color.red(accent), Color.green(accent), Color.blue(accent)))
+                cornerRadius = dp(20).toFloat()
+                setStroke(dp(2), accent, dp(8).toFloat(), dp(6).toFloat())
+            }
+            setOnClickListener { pick() }
         }
-        editorHeader.addView(btn("‹   رجوع للأدوات") { showHome() })
-        editorHeader.addView(tv("صفحة المهمة", 20f, true))
-        root.addView(editorHeader)
-        pickButton = btn("＋   اختر فيديو أو ملف صوت") { pick() }.apply { visibility = View.GONE }
-        root.addView(pickButton)
+        pickButton.addView(TextView(this).apply {
+            text = "＋"
+            textSize = 30f
+            gravity = Gravity.CENTER
+            setTextColor(accent)
+        })
+        pickTitle = TextView(this).apply {
+            textSize = 16f
+            gravity = Gravity.CENTER
+            setTextColor(ink)
+            setTypeface(typeface, Typeface.BOLD)
+        }
+        pickHint = TextView(this).apply {
+            text = "فيديو أو صوت من جهازك"
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setTextColor(muted)
+            setPadding(0, dp(4), 0, 0)
+        }
+        pickButton.addView(pickTitle)
+        pickButton.addView(pickHint)
+        setPickCompact(false)
+        val pickParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        pickParams.topMargin = dp(4)
+        root.addView(pickButton, pickParams)
 
-        mediaBox = vbox().apply {
-            visibility = View.GONE
-            background = rounded(panel, 22)
-            setPadding(dp(15), dp(10), dp(15), dp(18))
-        }
+        mediaBox = vbox().apply { visibility = View.GONE }
         val mediaParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        mediaParams.topMargin = dp(16)
+        mediaParams.topMargin = dp(4)
         root.addView(mediaBox, mediaParams)
 
+        // ---- preview card
+        val previewBox = vbox()
+        previewBox.background = rounded(panel, 20, outline)
+        previewBox.setPadding(dp(10), dp(10), dp(10), dp(10))
         videoView = PlayerView(this).apply {
             setBackgroundColor(Color.BLACK)
             useController = true
             controllerAutoShow = true
         }
-        mediaBox.addView(videoView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(230)))
-        addGap(mediaBox, 4)
-        mediaBox.addView(tv("المعاينة", 14f, true))
-        infoText = tv("", 13f)
-        infoText.background = rounded(panelSoft, 14)
-        infoText.setPadding(dp(12), dp(11), dp(12), dp(11))
-        mediaBox.addView(infoText)
+        previewBox.addView(videoView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(210)))
+        val infoScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        infoRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(10), 0, dp(2))
+        }
+        infoScroll.addView(infoRow)
+        previewBox.addView(infoScroll)
+        infoText = tv("", 12f)
+        previewBox.addView(infoText)
+        mediaBox.addView(previewBox)
 
-        mediaBox.addView(tv("اسم الملف الناتج", 15f, true))
+        // ---- output name card
+        val nameBox = vbox()
+        styleCard(nameBox)
+        nameBox.addView(tv("اسم الملف الناتج", 15f, true))
         nameInput = EditText(this).apply {
             hint = "مثال: video_edited"
             setHintTextColor(muted)
@@ -586,7 +748,8 @@ class MainActivity : Activity() {
             background = rounded(panelSoft, 12)
             setPadding(dp(13), dp(10), dp(13), dp(10))
         }
-        mediaBox.addView(nameInput, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(50)))
+        nameBox.addView(nameInput, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(50)))
+        addCard(mediaBox, nameBox)
 
         // ---- time range (Trim, and Convert -> GIF)
         timeBox = vbox()
@@ -595,41 +758,50 @@ class MainActivity : Activity() {
         endCtl = TimeCtl("النهاية", false)
         timeBox.addView(startCtl.root)
         timeBox.addView(endCtl.root)
-        mediaBox.addView(timeBox)
+        styleCard(timeBox)
+        addCard(mediaBox, timeBox)
 
-        // ---- one panel per tool
+        // ---- one card per tool
         panelTrim = buildTrimPanel()
         panelCompress = buildCompressPanel()
         panelConvert = buildConvertPanel()
         panelEnhance = buildEnhancePanel()
-        mediaBox.addView(panelTrim)
-        mediaBox.addView(panelCompress)
-        mediaBox.addView(panelConvert)
-        mediaBox.addView(panelEnhance)
+        for (pnl in listOf(panelTrim, panelCompress, panelConvert, panelEnhance)) {
+            styleCard(pnl)
+            addCard(mediaBox, pnl)
+        }
 
         summaryText = tv("", 13f)
-        summaryText.background = rounded(panelSoft, 14)
-        summaryText.setPadding(dp(12), dp(12), dp(12), dp(12))
-        mediaBox.addView(summaryText)
+        summaryText.setTextColor(ink)
+        summaryText.background = rounded(Color.argb(30, Color.red(accent), Color.green(accent), Color.blue(accent)), 16,
+            Color.argb(90, Color.red(accent), Color.green(accent), Color.blue(accent)))
+        summaryText.setPadding(dp(14), dp(12), dp(14), dp(12))
+        addCard(mediaBox, summaryText)
+        mediaBox.addView(tv("تبقى الملفات محفوظة في مجلد VideoTool داخل Movies أو Music أو Pictures.", 12f))
 
-        startBtn = btn("ابدأ المعالجة") { startExport() }
-        val startParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        startParams.topMargin = dp(14)
-        mediaBox.addView(startBtn, startParams)
+        // ---- sticky bottom bar content
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             progressTintList = ColorStateList.valueOf(accent)
             visibility = View.GONE
         }
-        mediaBox.addView(progress)
-        cancelBtn = btn("إلغاء المعالجة") { cancelExport() }.apply {
+        bottomBar.addView(progress, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(8)))
+        statusText = tv("", 13f, true)
+        statusText.maxLines = 5
+        statusText.visibility = View.GONE
+        bottomBar.addView(statusText)
+        val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        startBtn = btn("ابدأ") { startExport() }
+        actions.addView(startBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        cancelBtn = btn("إلغاء") { cancelExport() }.apply {
             visibility = View.GONE
-            background = rounded(Color.rgb(155, 55, 70), 14)
+            background = rounded(Color.rgb(155, 55, 70), 16)
         }
-        mediaBox.addView(cancelBtn)
-        statusText = tv("", 14f, true)
-        mediaBox.addView(statusText)
-        mediaBox.addView(tv("تبقى الملفات محفوظة في مجلد VideoTool داخل Movies أو Music.", 12f))
+        val cancelLp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        cancelLp.marginStart = dp(8)
+        actions.addView(cancelBtn, cancelLp)
+        bottomBar.addView(actions)
+
         showLightooSplash()
         updater.check()
     }
@@ -781,9 +953,14 @@ class MainActivity : Activity() {
     private fun openTool(key: String) {
         activeTool = key
         homePanel.visibility = View.GONE
+        heroBox.visibility = View.GONE
         editorHeader.visibility = View.VISIBLE
         pickButton.visibility = View.VISIBLE
+        setPickCompact(false)
         mediaBox.visibility = View.GONE
+        bottomBar.visibility = View.GONE
+        status("")
+        startBtn.text = when (key) { "trim" -> "ابدأ القص"; "compress" -> "ابدأ الضغط"; "convert" -> "ابدأ التحويل"; else -> "ابدأ التحسين" }
         val heading = when (key) {
             "trim" -> "قص الفيديو"
             "compress" -> "ضغط الفيديو"
@@ -814,8 +991,10 @@ class MainActivity : Activity() {
         if (busy) { toast("انتظر انتهاء المعالجة أولاً"); return }
         player?.pause()
         mediaBox.visibility = View.GONE
+        bottomBar.visibility = View.GONE
         editorHeader.visibility = View.GONE
         pickButton.visibility = View.GONE
+        heroBox.visibility = View.VISIBLE
         homePanel.visibility = View.VISIBLE
     }
 
@@ -873,13 +1052,27 @@ class MainActivity : Activity() {
         } else {
             player?.release(); player = null; videoView.player = null
         }
-        val sb = StringBuilder()
-        if (s.hasVideo) sb.append("${s.w}x${s.h} • ")
-        sb.append("${fmtTime(s.durMs)} • ${fmtSize(s.sizeBytes)}")
-        if (s.bitrate > 0) sb.append(" • ${s.bitrate / 1000} kbps")
-        if (weak) sb.append("\nجهازك محدود الموارد: الخطة الذكية تحدد الدقة بحد أقصى 720p والتحسين قد يكون بطيئاً.")
-        if (!s.hasVideo) sb.append("\nملف صوتي: خيارات الفيديو معطلة.")
-        infoText.text = sb.toString()
+        infoRow.removeAllViews()
+        fun addPill(t: String) {
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            lp.marginEnd = dp(6)
+            infoRow.addView(pill(t), lp)
+        }
+        if (s.hasVideo) addPill("${s.w}×${s.h}")
+        addPill(fmtTime(s.durMs))
+        addPill(fmtSize(s.sizeBytes))
+        if (s.bitrate > 0) addPill("${s.bitrate / 1000} kbps")
+        if (srcExt.isNotEmpty()) addPill(srcExt.uppercase())
+        val notes = StringBuilder()
+        if (weak) notes.append("جهازك محدود الموارد: الخطة الذكية تحدد الدقة بحد أقصى 720p والتحسين قد يكون بطيئاً.")
+        if (!s.hasVideo) {
+            if (notes.isNotEmpty()) notes.append("\n")
+            notes.append("ملف صوتي: خيارات الفيديو معطلة.")
+        }
+        infoText.text = notes.toString()
+        infoText.visibility = if (notes.isEmpty()) View.GONE else View.VISIBLE
+        bottomBar.visibility = View.VISIBLE
+        setPickCompact(true)
         status("")
         if (!s.hasVideo && vFormats.any { it.first == convKey }) audioFmtChips.select(0)
         startCtl.refresh()
