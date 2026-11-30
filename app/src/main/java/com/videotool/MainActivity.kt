@@ -523,7 +523,6 @@ class MainActivity : Activity() {
         if (::videoView.isInitialized) videoView.player = null
         player?.release()
         player = null
-        try { unregisterReceiver(updateReceiver) } catch (_: Exception) { }
     }
 
     private fun openTool(key: String) {
