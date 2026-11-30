@@ -97,9 +97,14 @@ class MainActivity : Activity() {
     private lateinit var editorHeader: LinearLayout
     private lateinit var pickButton: Button
     private var activeTool = "trim"
-    private var pendingInstallUri: Uri? = null
-    private var requiredUpdateUrl: String? = null
-    private var updatePromptShowing = false
+    private val updater by lazy {
+        Updater(
+            act = this, ui = ui,
+            dp = { dp(it) }, ink = { ink }, muted = { muted },
+            onClear = { dismissLightooSplash() },
+            toast = { toast(it) },
+        )
+    }
     private var startupOverlay: View? = null
     private lateinit var infoText: TextView
     private lateinit var nameInput: EditText
@@ -109,13 +114,23 @@ class MainActivity : Activity() {
     private lateinit var startBtn: Button
     private lateinit var cancelBtn: Button
     private lateinit var mediaBox: LinearLayout
-    private lateinit var gVideo: LinearLayout
-    private lateinit var gNormal: LinearLayout
+    // One self-contained options panel per tool.
+    private lateinit var formatBox: LinearLayout
+    private lateinit var timeBox: LinearLayout
+    private lateinit var panelTrim: LinearLayout
+    private lateinit var panelCompress: LinearLayout
+    private lateinit var panelConvert: LinearLayout
+    private lateinit var panelEnhance: LinearLayout
     private lateinit var gTarget: LinearLayout
     private lateinit var gManual: LinearLayout
     private lateinit var gM4a: LinearLayout
-    private lateinit var cleanBox: CheckBox
     private lateinit var fastBox: CheckBox
+    private val cleanBoxes = mutableListOf<CheckBox>()
+    private lateinit var cropChips: Chips
+    private lateinit var planChips: Chips
+    private var codecChips: Chips? = null
+    private lateinit var enhanceChips: Chips
+    private lateinit var enhanceImageBox: LinearLayout
     private lateinit var typeChips: Chips
     private lateinit var startCtl: TimeCtl
     private lateinit var endCtl: TimeCtl
@@ -549,88 +564,31 @@ class MainActivity : Activity() {
         }
         mediaBox.addView(nameInput, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(50)))
 
-        mediaBox.addView(tv("صيغة التصدير", 15f, true))
+        // ---- convert: output format (only the Convert tool shows it)
+        formatBox = vbox()
+        formatBox.addView(tv("صيغة التصدير", 15f, true))
         typeChips = Chips(listOf("فيديو MP4", "صوت M4A", "صوت WAV"), 0) { outType = it; refreshUi() }
-        mediaBox.addView(typeChips.view)
+        formatBox.addView(typeChips.view)
+        mediaBox.addView(formatBox)
 
-        mediaBox.addView(tv("تحديد المقطع", 15f, true))
+        // ---- shared time range (Trim + Convert)
+        timeBox = vbox()
+        timeBox.addView(tv("تحديد المقطع", 15f, true))
         startCtl = TimeCtl("البداية", true)
         endCtl = TimeCtl("النهاية", false)
-        mediaBox.addView(startCtl.root)
-        mediaBox.addView(endCtl.root)
+        timeBox.addView(startCtl.root)
+        timeBox.addView(endCtl.root)
+        mediaBox.addView(timeBox)
 
-        // ---- video options
-        gVideo = vbox()
-        mediaBox.addView(gVideo)
-        fastBox = CheckBox(this).apply {
-            text = "قص سريع بدون إعادة ترميز (يحافظ على الجودة)"
-            setTextColor(ink)
-            buttonTintList = ColorStateList.valueOf(accent)
-            setOnCheckedChangeListener { _, c -> fast = c; refreshUi() }
-        }
-
-        gNormal = vbox()
-        gVideo.addView(gNormal)
-        gNormal.addView(tv("نسبة الأبعاد", 15f, true))
-        gNormal.addView(Chips(cropOpts.map { it.label }, 0) { cropIdx = it; updateSummary() }.view)
-
-        gNormal.addView(tv("طريقة الضغط", 15f, true))
-        gNormal.addView(Chips(listOf("ذكي تلقائي", "حجم مستهدف", "يدوي"), 0) { planMode = it; refreshUi() }.view)
-
-        gTarget = vbox()
-        gTarget.addView(EditText(this).apply {
-            hint = "الحجم المطلوب بالميجابايت"
-            setHintTextColor(muted)
-            setTextColor(ink)
-            background = rounded(panelSoft, 12)
-            setPadding(dp(13), dp(8), dp(13), dp(8))
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-            setText("25")
-            addTextChangedListener(object : TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-                override fun afterTextChanged(s: Editable?) {
-                    targetMb = s?.toString()?.toFloatOrNull()?.coerceAtLeast(0.3f) ?: 25f
-                    updateSummary()
-                }
-            })
-        })
-        gNormal.addView(gTarget)
-
-        gManual = vbox()
-        gManual.addView(tv("الدقة", 14f, true))
-        gManual.addView(Chips(manualResLabels, 0) { manualRes = it; updateSummary() }.view)
-        gManual.addView(tv("معدل البت", 14f, true))
-        gManual.addView(Chips(manualBrLabels, 1) { manualBr = it; updateSummary() }.view)
-        gNormal.addView(gManual)
-
-        if (hevcOk) {
-            gNormal.addView(tv("ترميز الفيديو", 15f, true))
-            gNormal.addView(Chips(listOf("H.264 متوافق", "H.265 أصغر"), 0) {
-                hevc = it == 1
-                updateSummary()
-            }.view)
-        }
-
-        gNormal.addView(tv("تحسين الصورة", 15f, true))
-        gNormal.addView(Chips(listOf("بدون", "خفيف", "قوي"), 0) { enhance = it; updateSummary() }.view)
-
-        // ---- audio options
-        gM4a = vbox()
-        gM4a.addView(tv("جودة الصوت AAC", 15f, true))
-        gM4a.addView(Chips(listOf("64 kbps", "128 kbps", "192 kbps", "256 kbps"), 1) {
-            audioKbps = listOf(64, 128, 192, 256)[it]
-            updateSummary()
-        }.view)
-        mediaBox.addView(gM4a)
-
-        cleanBox = CheckBox(this).apply {
-            text = "تنظيف الصوت (تقليل الهمهمة والضوضاء الخفيفة)"
-            setTextColor(ink)
-            buttonTintList = ColorStateList.valueOf(accent)
-            setOnCheckedChangeListener { _, c -> audioClean = c }
-        }
-        mediaBox.addView(cleanBox)
+        // ---- one panel per tool
+        panelTrim = buildTrimPanel()
+        panelCompress = buildCompressPanel()
+        panelConvert = buildConvertPanel()
+        panelEnhance = buildEnhancePanel()
+        mediaBox.addView(panelTrim)
+        mediaBox.addView(panelCompress)
+        mediaBox.addView(panelConvert)
+        mediaBox.addView(panelEnhance)
 
         summaryText = tv("", 13f)
         summaryText.background = rounded(panelSoft, 14)
@@ -656,20 +614,12 @@ class MainActivity : Activity() {
         mediaBox.addView(statusText)
         mediaBox.addView(tv("تبقى الملفات محفوظة في مجلد VideoTool داخل Movies أو Music.", 12f))
         showLightooSplash()
-        checkForUpdates()
+        updater.check()
     }
 
     override fun onResume() {
         super.onResume()
-        pendingInstallUri?.let { uri ->
-            if (Build.VERSION.SDK_INT < 26 || packageManager.canRequestPackageInstalls()) {
-                pendingInstallUri = null
-                launchInstaller(uri)
-                return
-            }
-        }
-        // If the user cancels Android's installer, keep the mandatory update gate active.
-        requiredUpdateUrl?.let { if (!updatePromptShowing) showMandatoryUpdateDialog(it) }
+        updater.onResume()
     }
 
     override fun onDestroy() {
@@ -679,6 +629,105 @@ class MainActivity : Activity() {
         if (::videoView.isInitialized) videoView.player = null
         player?.release()
         player = null
+    }
+
+    // ------------------------------------------------------------------ per-tool option panels
+    private fun cleanCheck(label: String): CheckBox = CheckBox(this).apply {
+        text = label
+        setTextColor(ink)
+        buttonTintList = ColorStateList.valueOf(accent)
+        setOnCheckedChangeListener { _, c -> audioClean = c }
+        cleanBoxes.add(this)
+    }
+
+    /** Trim: fast (lossless) cut toggle. Time range lives in the shared timeBox. */
+    private fun buildTrimPanel(): LinearLayout {
+        val p = vbox()
+        fastBox = CheckBox(this).apply {
+            text = "قص سريع بدون إعادة ترميز (يحافظ على الجودة)"
+            setTextColor(ink)
+            buttonTintList = ColorStateList.valueOf(accent)
+            isChecked = true
+            setOnCheckedChangeListener { _, c -> fast = c; updateSummary() }
+        }
+        p.addView(fastBox)
+        p.addView(tv("القص السريع يبدأ من أقرب إطار رئيسي. أوقفه إذا أردت قصاً دقيقاً مع إعادة الترميز.", 12f))
+        return p
+    }
+
+    /** Compress: aspect ratio, plan (smart / target size / manual) and codec. */
+    private fun buildCompressPanel(): LinearLayout {
+        val p = vbox()
+        p.addView(tv("نسبة الأبعاد", 15f, true))
+        cropChips = Chips(cropOpts.map { it.label }, 0) { cropIdx = it; updateSummary() }
+        p.addView(cropChips.view)
+
+        p.addView(tv("طريقة الضغط", 15f, true))
+        planChips = Chips(listOf("ذكي تلقائي", "حجم مستهدف", "يدوي"), 0) { planMode = it; refreshUi() }
+        p.addView(planChips.view)
+
+        gTarget = vbox()
+        gTarget.addView(EditText(this).apply {
+            hint = "الحجم المطلوب بالميجابايت"
+            setHintTextColor(muted)
+            setTextColor(ink)
+            background = rounded(panelSoft, 12)
+            setPadding(dp(13), dp(8), dp(13), dp(8))
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            setText("25")
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun afterTextChanged(s: Editable?) {
+                    targetMb = s?.toString()?.toFloatOrNull()?.coerceAtLeast(0.3f) ?: 25f
+                    updateSummary()
+                }
+            })
+        })
+        p.addView(gTarget)
+
+        gManual = vbox()
+        gManual.addView(tv("الدقة", 14f, true))
+        gManual.addView(Chips(manualResLabels, 0) { manualRes = it; updateSummary() }.view)
+        gManual.addView(tv("معدل البت", 14f, true))
+        gManual.addView(Chips(manualBrLabels, 1) { manualBr = it; updateSummary() }.view)
+        p.addView(gManual)
+
+        if (hevcOk) {
+            p.addView(tv("ترميز الفيديو", 15f, true))
+            codecChips = Chips(listOf("H.264 متوافق", "H.265 أصغر"), 0) {
+                hevc = it == 1
+                updateSummary()
+            }
+            p.addView(codecChips!!.view)
+        }
+        return p
+    }
+
+    /** Convert: M4A quality + audio cleanup. Format chips live in formatBox. */
+    private fun buildConvertPanel(): LinearLayout {
+        val p = vbox()
+        gM4a = vbox()
+        gM4a.addView(tv("جودة الصوت AAC", 15f, true))
+        gM4a.addView(Chips(listOf("64 kbps", "128 kbps", "192 kbps", "256 kbps"), 1) {
+            audioKbps = listOf(64, 128, 192, 256)[it]
+            updateSummary()
+        }.view)
+        p.addView(gM4a)
+        p.addView(cleanCheck("تنظيف الصوت (تقليل الهمهمة والضوضاء الخفيفة)"))
+        return p
+    }
+
+    /** Enhance: picture enhancement (video only) + audio cleanup. */
+    private fun buildEnhancePanel(): LinearLayout {
+        val p = vbox()
+        enhanceImageBox = vbox()
+        enhanceImageBox.addView(tv("تحسين الصورة", 15f, true))
+        enhanceChips = Chips(listOf("بدون", "خفيف", "قوي"), 1) { enhance = it; updateSummary() }
+        enhanceImageBox.addView(enhanceChips.view)
+        p.addView(enhanceImageBox)
+        p.addView(cleanCheck("تنظيف الصوت (تقليل الهمهمة والضوضاء الخفيفة)"))
+        return p
     }
 
     private fun openTool(key: String) {
@@ -694,10 +743,18 @@ class MainActivity : Activity() {
             else -> "تحسين الفيديو والصوت"
         }
         (editorHeader.getChildAt(1) as TextView).text = heading
+        // Every tool starts from its own clean defaults.
         outType = if (key == "convert") 1 else 0
+        audioClean = false
+        cleanBoxes.forEach { it.isChecked = false }
+        cropChips.select(0)
+        planChips.select(0)
+        codecChips?.select(0)
+        enhanceChips.select(if (key == "enhance") 1 else 0)
+        fastBox.isChecked = true
         fast = key == "trim"
-        enhance = 0
-        if (::fastBox.isInitialized) fastBox.isChecked = fast
+        enhance = if (key == "enhance") 1 else 0
+        hevc = false
         refreshUi()
     }
 
@@ -804,29 +861,18 @@ class MainActivity : Activity() {
         val isCompress = activeTool == "compress"
         val isConvert = activeTool == "convert"
         val isEnhance = activeTool == "enhance"
+        val video = outType == 0
 
-        // Each workspace exposes only the controls that belong to its task.
-        typeChips.view.visibility = if (isConvert) View.VISIBLE else View.GONE
-        startCtl.root.visibility = if (isTrim || isConvert) View.VISIBLE else View.GONE
-        endCtl.root.visibility = if (isTrim || isConvert) View.VISIBLE else View.GONE
-        gVideo.visibility = if ((isCompress || isEnhance) && outType == 0) View.VISIBLE else View.GONE
-        fastBox.visibility = if (isTrim) View.VISIBLE else View.GONE
-        gNormal.visibility = if (!fast && (isCompress || isEnhance)) View.VISIBLE else View.GONE
-        // Compression controls: crop, bitrate/size and codec. Enhancement controls: image and audio only.
-        for (i in 0 until gNormal.childCount) {
-            val child = gNormal.getChildAt(i)
-            val enhancementControl = child === gNormal.getChildAt(gNormal.childCount - 1) ||
-                child === gNormal.getChildAt(gNormal.childCount - 2)
-            child.visibility = when {
-                isEnhance -> if (enhancementControl) View.VISIBLE else View.GONE
-                isCompress -> if (enhancementControl) View.GONE else View.VISIBLE
-                else -> View.GONE
-            }
-        }
-        gTarget.visibility = if (isCompress && planMode == 1) View.VISIBLE else View.GONE
-        gManual.visibility = if (isCompress && planMode == 2) View.VISIBLE else View.GONE
-        gM4a.visibility = if (isConvert && outType == 1) View.VISIBLE else View.GONE
-        cleanBox.visibility = if (isEnhance || (isConvert && outType == 1)) View.VISIBLE else View.GONE
+        formatBox.visibility = if (isConvert) View.VISIBLE else View.GONE
+        timeBox.visibility = if (isTrim || isConvert) View.VISIBLE else View.GONE
+        panelTrim.visibility = if (isTrim && video) View.VISIBLE else View.GONE
+        panelCompress.visibility = if (isCompress && video) View.VISIBLE else View.GONE
+        panelConvert.visibility = if (isConvert) View.VISIBLE else View.GONE
+        panelEnhance.visibility = if (isEnhance) View.VISIBLE else View.GONE
+        enhanceImageBox.visibility = if (video) View.VISIBLE else View.GONE
+        gTarget.visibility = if (planMode == 1) View.VISIBLE else View.GONE
+        gManual.visibility = if (planMode == 2) View.VISIBLE else View.GONE
+        gM4a.visibility = if (outType == 1) View.VISIBLE else View.GONE
         updateSummary()
     }
 
@@ -1106,201 +1152,4 @@ class MainActivity : Activity() {
         (startupOverlay?.parent as? android.view.ViewGroup)?.removeView(startupOverlay)
         startupOverlay = null
     }
-
-    // In-app updater. Android still requires user confirmation for package installation.
-    private var updateDialog: AlertDialog? = null
-    private var updateProgress: ProgressBar? = null
-    private var updateStatus: TextView? = null
-    private var updateInstallButton: Button? = null
-    private var downloadedUpdateUri: Uri? = null
-    private var updateDownloading = false
-
-    private fun checkForUpdates() {
-        Thread {
-            try {
-                val api = java.net.URL("https://api.github.com/repos/Lightoo00/VideoTool/releases/latest")
-                val conn = api.openConnection() as java.net.HttpURLConnection
-                conn.connectTimeout = 12000
-                conn.readTimeout = 12000
-                conn.setRequestProperty("Accept", "application/vnd.github+json")
-                conn.setRequestProperty("User-Agent", "VideoTool-Lightoo-Android")
-                val json = conn.inputStream.bufferedReader().use { it.readText() }
-                conn.disconnect()
-                val release = org.json.JSONObject(json)
-                val assets = release.getJSONArray("assets")
-                var apkUrl: String? = null
-                for (i in 0 until assets.length()) {
-                    val asset = assets.getJSONObject(i)
-                    // Must match the signed APK filename produced by .github/workflows/build.yml.
-                    if (asset.optString("name").equals("VideoTool-release.apk", true)) {
-                        apkUrl = asset.optString("browser_download_url")
-                        break
-                    }
-                }
-                @Suppress("DEPRECATION")
-                val localCode = packageManager.getPackageInfo(packageName, 0).versionCode.toLong()
-                val releaseBody = release.optString("body")
-                val remoteCode = Regex("""versionCode\s*:\s*(\d+)""")
-                    .find(releaseBody)?.groupValues?.get(1)?.toLongOrNull()
-                ui.post {
-                    if (remoteCode != null && remoteCode > localCode) {
-                        if (apkUrl.isNullOrBlank()) {
-                            dismissLightooSplash()
-                            toast("يوجد تحديث جديد، لكن ملف APK غير موجود في إصدار GitHub الأخير.")
-                        } else {
-                            requiredUpdateUrl = apkUrl
-                            showMandatoryUpdateDialog(apkUrl)
-                        }
-                    } else {
-                        dismissLightooSplash()
-                    }
-                }
-            } catch (_: Exception) {
-                // If GitHub is temporarily unreachable, allow offline use after showing the brand screen.
-                ui.post {
-                    dismissLightooSplash()
-                    toast("تعذر فحص التحديثات الآن. يمكنك المحاولة عند توفر الإنترنت.")
-                }
-            }
-        }.start()
-    }
-
-    private fun showMandatoryUpdateDialog(url: String) {
-        if (isFinishing || updatePromptShowing || updateDownloading) return
-        updatePromptShowing = true
-        val panel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(22), dp(12), dp(22), dp(8))
-        }
-        panel.addView(TextView(this).apply {
-            text = "يتوفر تحديث جديد من LIGHTOO. سيتم تنزيله داخل VideoTool، وبعد اكتمال التنزيل يمكنك تثبيته."
-            textSize = 15f
-            setTextColor(ink)
-        })
-        updateProgress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 100
-            progress = 0
-        }
-        panel.addView(updateProgress, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(12)).apply { topMargin = dp(18) })
-        updateStatus = TextView(this).apply {
-            text = "جاهز لبدء التنزيل"
-            textSize = 13f
-            setTextColor(muted)
-            setPadding(0, dp(10), 0, dp(8))
-        }
-        panel.addView(updateStatus)
-        updateInstallButton = Button(this).apply {
-            text = "تثبيت التحديث"
-            isEnabled = false
-            visibility = View.GONE
-            setOnClickListener {
-                val uri = downloadedUpdateUri ?: return@setOnClickListener
-                if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
-                    pendingInstallUri = uri
-                    startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
-                } else {
-                    pendingInstallUri = null
-                    launchInstaller(uri)
-                }
-            }
-        }
-        panel.addView(updateInstallButton)
-        val dialog = AlertDialog.Builder(this)
-            .setTitle("تحديث VideoTool")
-            .setView(panel)
-            .setCancelable(false)
-            .setNegativeButton("إغلاق", null)
-            .setPositiveButton("بدء التحميل", null)
-            .create()
-        updateDialog = dialog
-        dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                updatePromptShowing = false
-                dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = false
-                downloadUpdateInApp(url)
-            }
-        }
-        dialog.setOnDismissListener { updatePromptShowing = false }
-        dialog.show()
-    }
-
-    private fun downloadUpdateInApp(url: String) {
-        if (updateDownloading) return
-        updateDownloading = true
-        updateStatus?.text = "جارٍ الاتصال بخادم التحديث..."
-        Thread {
-            var connection: java.net.HttpURLConnection? = null
-            try {
-                connection = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
-                    connectTimeout = 20000
-                    readTimeout = 30000
-                    instanceFollowRedirects = true
-                    setRequestProperty("User-Agent", "VideoTool-Lightoo-Android")
-                }
-                connection.connect()
-                if (connection.responseCode !in 200..299) throw IllegalStateException("HTTP ${connection.responseCode}")
-                val total = connection.contentLengthLong
-                val apk = File(cacheDir, "videotool-update.apk")
-                BufferedInputStream(connection.inputStream).use { input ->
-                    FileOutputStream(apk).use { output ->
-                        val buffer = ByteArray(64 * 1024)
-                        var downloaded = 0L
-                        while (true) {
-                            val count = input.read(buffer)
-                            if (count < 0) break
-                            output.write(buffer, 0, count)
-                            downloaded += count
-                            val percent = if (total > 0) ((downloaded * 100) / total).toInt().coerceIn(0, 100) else -1
-                            ui.post {
-                                updateProgress?.isIndeterminate = percent < 0
-                                if (percent >= 0) updateProgress?.progress = percent
-                                updateStatus?.text = if (percent >= 0) "جارٍ تحميل الإصدار الجديد... $percent%"
-                                    else "جارٍ تحميل الإصدار الجديد... ${downloaded / 1024} KB"
-                            }
-                        }
-                        output.flush()
-                    }
-                }
-                if (!apk.exists() || apk.length() < 1024) throw IllegalStateException("ملف التحديث غير مكتمل")
-                val apkUri = FileProvider.getUriForFile(this, "$packageName.fileprovider", apk)
-                ui.post {
-                    downloadedUpdateUri = apkUri
-                    updateDownloading = false
-                    updateProgress?.isIndeterminate = false
-                    updateProgress?.progress = 100
-                    updateStatus?.text = "اكتمل تحميل التحديث. اضغط تثبيت للمتابعة."
-                    updateInstallButton?.visibility = View.VISIBLE
-                    updateInstallButton?.isEnabled = true
-                    updateDialog?.getButton(AlertDialog.BUTTON_POSITIVE)?.visibility = View.GONE
-                }
-            } catch (e: Exception) {
-                ui.post {
-                    updateDownloading = false
-                    updateStatus?.text = "فشل تحميل التحديث: ${e.message ?: "خطأ غير معروف"}"
-                    updateDialog?.getButton(AlertDialog.BUTTON_POSITIVE)?.apply {
-                        text = "إعادة المحاولة"
-                        isEnabled = true
-                    }
-                    updateProgress?.progress = 0
-                }
-            } finally {
-                connection?.disconnect()
-            }
-        }.start()
-    }
-
-    private fun launchInstaller(apkUri: Uri) {
-        try {
-            val install = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(apkUri, "application/vnd.android.package-archive")
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            startActivity(install)
-        } catch (e: Exception) {
-            toast("تعذر فتح مثبت التحديث: ${e.message}")
-            requiredUpdateUrl?.let { showMandatoryUpdateDialog(it) }
-        }
-    }
-
 }
