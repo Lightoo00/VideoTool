@@ -409,7 +409,7 @@ class MainActivity : Activity() {
             setTextColor(ink)
             buttonTintList = ColorStateList.valueOf(accent)
             setOnCheckedChangeListener { _, c -> fast = c; refreshUi() }
-        })
+        }
 
         gNormal = vbox()
         gVideo.addView(gNormal)
