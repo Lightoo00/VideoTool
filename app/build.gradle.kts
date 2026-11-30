@@ -17,8 +17,8 @@ android {
         applicationId = "com.videotool"
         minSdk = 21
         targetSdk = 34
-        versionCode = 6
-        versionName = "2.3.1"
+        versionCode = 7
+        versionName = "2.3.2"
     }
 
     signingConfigs {
@@ -54,6 +54,7 @@ android {
 
 dependencies {
     val media3 = "1.5.1"
+    implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.media3:media3-common:$media3")
     implementation("androidx.media3:media3-exoplayer:$media3")
     implementation("androidx.media3:media3-ui:$media3")

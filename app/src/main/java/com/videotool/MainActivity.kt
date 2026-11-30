@@ -5,8 +5,6 @@ package com.videotool
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
-import android.app.DownloadManager
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -20,7 +18,6 @@ import android.widget.ImageView
 import android.widget.FrameLayout
 import android.os.Bundle
 import android.os.Handler
-import android.os.Environment
 import android.os.Looper
 import android.text.Editable
 import android.text.InputType
@@ -43,8 +40,10 @@ import android.widget.Toast
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import android.net.Uri
+import androidx.core.content.FileProvider
+import java.io.BufferedInputStream
+import java.io.FileOutputStream
 import android.provider.Settings
-import android.content.IntentFilter
 import android.os.Build
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
@@ -99,7 +98,6 @@ class MainActivity : Activity() {
     private lateinit var pickButton: Button
     private var activeTool = "trim"
     private var pendingInstallUri: Uri? = null
-    private var updateDownloadId: Long = -1L
     private var requiredUpdateUrl: String? = null
     private var updatePromptShowing = false
     private var startupOverlay: View? = null
@@ -502,7 +500,6 @@ class MainActivity : Activity() {
         mediaBox.addView(statusText)
         mediaBox.addView(tv("تبقى الملفات محفوظة في مجلد VideoTool داخل Movies أو Music.", 12f))
         showLightooSplash()
-        registerUpdateReceiver()
         checkForUpdates()
     }
 
@@ -955,36 +952,13 @@ class MainActivity : Activity() {
         startupOverlay = null
     }
 
-    // GitHub Releases updater: the app checks the latest public release at startup.
-    // Android requires the user to confirm installation; silent installation is not
-    // available to ordinary apps installed outside managed-device/Play Store channels.
-    private val updateReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action != DownloadManager.ACTION_DOWNLOAD_COMPLETE) return
-            val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
-            if (id != updateDownloadId) return
-            val dm = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
-            val apkUri = dm.getUriForDownloadedFile(id)
-            if (apkUri == null) {
-                toast("فشل تنزيل التحديث. حاول مرة أخرى.")
-                requiredUpdateUrl?.let { showMandatoryUpdateDialog(it) }
-                return
-            }
-            if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
-                pendingInstallUri = apkUri
-                startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    Uri.parse("package:$packageName")))
-                toast("اسمح بتثبيت التطبيقات من هذا المصدر لإكمال التحديث")
-            } else launchInstaller(apkUri)
-        }
-    }
-
-    @Suppress("DEPRECATION")
-    private fun registerUpdateReceiver() {
-        val filter = IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE)
-        if (Build.VERSION.SDK_INT >= 33) registerReceiver(updateReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        else registerReceiver(updateReceiver, filter)
-    }
+    // In-app updater. Android still requires user confirmation for package installation.
+    private var updateDialog: AlertDialog? = null
+    private var updateProgress: ProgressBar? = null
+    private var updateStatus: TextView? = null
+    private var updateInstallButton: Button? = null
+    private var downloadedUpdateUri: Uri? = null
+    private var updateDownloading = false
 
     private fun checkForUpdates() {
         Thread {
@@ -1037,36 +1011,128 @@ class MainActivity : Activity() {
     }
 
     private fun showMandatoryUpdateDialog(url: String) {
-        if (isFinishing || updatePromptShowing) return
+        if (isFinishing || updatePromptShowing || updateDownloading) return
         updatePromptShowing = true
-        AlertDialog.Builder(this)
-            .setTitle("تحديث إجباري من LIGHTOO")
-            .setMessage("يتوفر إصدار جديد من VideoTool. يجب تثبيت التحديث قبل استخدام التطبيق.")
-            .setCancelable(false)
-            .setPositiveButton("تنزيل التحديث الآن") { _, _ ->
-                updatePromptShowing = false
-                downloadUpdate(url)
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(12), dp(22), dp(8))
+        }
+        panel.addView(TextView(this).apply {
+            text = "يتوفر تحديث جديد من LIGHTOO. سيتم تنزيله داخل VideoTool، وبعد اكتمال التنزيل يمكنك تثبيته."
+            textSize = 15f
+            setTextColor(ink)
+        })
+        updateProgress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+        }
+        panel.addView(updateProgress, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(12)).apply { topMargin = dp(18) })
+        updateStatus = TextView(this).apply {
+            text = "جاهز لبدء التنزيل"
+            textSize = 13f
+            setTextColor(muted)
+            setPadding(0, dp(10), 0, dp(8))
+        }
+        panel.addView(updateStatus)
+        updateInstallButton = Button(this).apply {
+            text = "تثبيت التحديث"
+            isEnabled = false
+            visibility = View.GONE
+            setOnClickListener {
+                val uri = downloadedUpdateUri ?: return@setOnClickListener
+                if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
+                    pendingInstallUri = uri
+                    startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+                } else {
+                    pendingInstallUri = null
+                    launchInstaller(uri)
+                }
             }
-            .show()
-            .setOnDismissListener { updatePromptShowing = false }
+        }
+        panel.addView(updateInstallButton)
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("تحديث VideoTool")
+            .setView(panel)
+            .setCancelable(false)
+            .setNegativeButton("إغلاق", null)
+            .setPositiveButton("بدء التحميل", null)
+            .create()
+        updateDialog = dialog
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                updatePromptShowing = false
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = false
+                downloadUpdateInApp(url)
+            }
+        }
+        dialog.setOnDismissListener { updatePromptShowing = false }
+        dialog.show()
     }
 
-    private fun downloadUpdate(url: String) {
-        try {
-            val request = DownloadManager.Request(Uri.parse(url))
-                .setTitle("تحديث VideoTool من LIGHTOO")
-                .setDescription("جارٍ تنزيل التحديث المطلوب")
-                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "VideoTool-update.apk")
-                .setMimeType("application/vnd.android.package-archive")
-                .setAllowedOverMetered(true)
-                .setAllowedOverRoaming(false)
-            updateDownloadId = (getSystemService(DOWNLOAD_SERVICE) as DownloadManager).enqueue(request)
-            toast("بدأ تنزيل التحديث. سيطلب Android تأكيد التثبيت.")
-        } catch (e: Exception) {
-            toast("تعذر بدء التحديث: ${e.message}")
-            requiredUpdateUrl?.let { showMandatoryUpdateDialog(it) }
-        }
+    private fun downloadUpdateInApp(url: String) {
+        if (updateDownloading) return
+        updateDownloading = true
+        updateStatus?.text = "جارٍ الاتصال بخادم التحديث..."
+        Thread {
+            var connection: java.net.HttpURLConnection? = null
+            try {
+                connection = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 20000
+                    readTimeout = 30000
+                    instanceFollowRedirects = true
+                    setRequestProperty("User-Agent", "VideoTool-Lightoo-Android")
+                }
+                connection.connect()
+                if (connection.responseCode !in 200..299) throw IllegalStateException("HTTP ${connection.responseCode}")
+                val total = connection.contentLengthLong
+                val apk = File(cacheDir, "videotool-update.apk")
+                BufferedInputStream(connection.inputStream).use { input ->
+                    FileOutputStream(apk).use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        var downloaded = 0L
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            output.write(buffer, 0, count)
+                            downloaded += count
+                            val percent = if (total > 0) ((downloaded * 100) / total).toInt().coerceIn(0, 100) else -1
+                            ui.post {
+                                updateProgress?.isIndeterminate = percent < 0
+                                if (percent >= 0) updateProgress?.progress = percent
+                                updateStatus?.text = if (percent >= 0) "جارٍ تحميل الإصدار الجديد... $percent%"
+                                    else "جارٍ تحميل الإصدار الجديد... ${downloaded / 1024} KB"
+                            }
+                        }
+                        output.flush()
+                    }
+                }
+                if (!apk.exists() || apk.length() < 1024) throw IllegalStateException("ملف التحديث غير مكتمل")
+                val apkUri = FileProvider.getUriForFile(this, "$packageName.fileprovider", apk)
+                ui.post {
+                    downloadedUpdateUri = apkUri
+                    updateDownloading = false
+                    updateProgress?.isIndeterminate = false
+                    updateProgress?.progress = 100
+                    updateStatus?.text = "اكتمل تحميل التحديث. اضغط تثبيت للمتابعة."
+                    updateInstallButton?.visibility = View.VISIBLE
+                    updateInstallButton?.isEnabled = true
+                    updateDialog?.getButton(AlertDialog.BUTTON_POSITIVE)?.visibility = View.GONE
+                }
+            } catch (e: Exception) {
+                ui.post {
+                    updateDownloading = false
+                    updateStatus?.text = "فشل تحميل التحديث: ${e.message ?: "خطأ غير معروف"}"
+                    updateDialog?.getButton(AlertDialog.BUTTON_POSITIVE)?.apply {
+                        text = "إعادة المحاولة"
+                        isEnabled = true
+                    }
+                    updateProgress?.progress = 0
+                }
+            } finally {
+                connection?.disconnect()
+            }
+        }.start()
     }
 
     private fun launchInstaller(apkUri: Uri) {
