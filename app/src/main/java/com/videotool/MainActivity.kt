@@ -483,6 +483,95 @@ class MainActivity : Activity() {
         settingsPanel.visibility = View.VISIBLE
     }
 
+    // One donation entry for the home screen (card number stays hidden until tapped).
+    private fun donateRow(m: Donate.Method): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(panel, 20, outline)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            isClickable = true
+            isFocusable = true
+        }
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        head.addView(TextView(this).apply { text = m.icon; textSize = 20f })
+        val tx = vbox().apply { setPadding(dp(12), 0, dp(8), 0) }
+        tx.addView(TextView(this).apply {
+            text = L("تبرع", "Donate")
+            textSize = 15f
+            setTextColor(ink)
+            setTypeface(typeface, Typeface.BOLD)
+        })
+        val hint = TextView(this).apply {
+            text = if (m.isLink) m.title else L("اضغط لإظهار رقم البطاقة", "Tap to show the card number")
+            textSize = 12f
+            setTextColor(muted)
+        }
+        tx.addView(hint)
+        head.addView(tx, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val arrow = TextView(this).apply {
+            text = if (m.isLink) "↗" else "▾"
+            textSize = 14f
+            setTextColor(accent)
+        }
+        head.addView(arrow)
+        row.addView(head)
+
+        if (m.isLink) {
+            row.setOnClickListener {
+                try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(m.value))) }
+                catch (e: Exception) { toast(L("تعذر فتح الرابط", "Couldn't open the link")) }
+            }
+        } else {
+            // hidden until tapped
+            val reveal = vbox().apply {
+                visibility = View.GONE
+                setPadding(0, dp(12), 0, 0)
+            }
+            reveal.addView(TextView(this).apply {
+                text = m.title
+                textSize = 12f
+                setTextColor(muted)
+            })
+            reveal.addView(TextView(this).apply {
+                text = m.value
+                textSize = 20f
+                setTextColor(ink)
+                setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+                setTextIsSelectable(true)
+                layoutDirection = View.LAYOUT_DIRECTION_LTR
+                textDirection = View.TEXT_DIRECTION_LTR
+                setPadding(0, dp(4), 0, dp(10))
+            })
+            reveal.addView(TextView(this).apply {
+                text = L("نسخ الرقم", "Copy number")
+                textSize = 14f
+                gravity = Gravity.CENTER
+                setTextColor(Color.WHITE)
+                setTypeface(typeface, Typeface.BOLD)
+                background = rounded(accent, 14)
+                setPadding(dp(12), dp(11), dp(12), dp(11))
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText(m.title, m.value.replace(" ", "")))
+                    toast(L("تم نسخ رقم البطاقة", "Card number copied"))
+                }
+            })
+            row.addView(reveal)
+            row.setOnClickListener {
+                val show = reveal.visibility != View.VISIBLE
+                reveal.visibility = if (show) View.VISIBLE else View.GONE
+                arrow.text = if (show) "▴" else "▾"
+                hint.text = if (show) L("اضغط للإخفاء", "Tap to hide") else L("اضغط لإظهار رقم البطاقة", "Tap to show the card number")
+            }
+        }
+        return row
+    }
+
     private fun buildSettingsPanel() {
         settingsPanel.removeAllViews()
 
@@ -873,6 +962,20 @@ class MainActivity : Activity() {
             tile("⇄", tr("تحويل الصيغ"), tr("حوّل الفيديو أو الصوت إلى صيغ متعددة"), Color.rgb(91, 218, 164), "convert"),
             tile("✦", tr("تحسين"), tr("تحسين الصورة وتنظيف الصوت"), Color.rgb(185, 132, 255), "enhance"),
         )
+        // ---- tagline + donation, under the tools
+        homePanel.addView(TextView(this).apply {
+            text = L("مجاناً للجميع", "Free for everyone")
+            textSize = 15f
+            gravity = Gravity.CENTER
+            setTextColor(accent)
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(0, dp(20), 0, dp(2))
+        })
+        Donate.methods.forEach { m ->
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            lp.topMargin = dp(12)
+            homePanel.addView(donateRow(m), lp)
+        }
         val homeParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         homeParams.topMargin = dp(14)
         root.addView(homePanel, homeParams)
@@ -1015,9 +1118,33 @@ class MainActivity : Activity() {
         if (prefs.getBoolean("open_settings", false)) {
             prefs.edit().remove("open_settings").apply()
             showSettings()
+        } else if (!prefs.contains("lang")) {
+            // First launch: let the user pick a language before anything else.
+            showLanguageChooser()
         } else {
             showLightooSplash()
             updater.check()
+        }
+    }
+
+    // ------------------------------------------------------------------ back button / gesture
+    private var lastBackMs = 0L
+
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    override fun onBackPressed() {
+        // Language picker or splash on screen: behave normally.
+        if (langChooser != null || startupOverlay != null) { super.onBackPressed(); return }
+        // Never leave the app while a job is running.
+        if (busy) { toast(tr("انتظر انتهاء المعالجة أولاً")); return }
+        // Tool page / settings -> one step back to the home screen (same as the arrow button).
+        if (editorHeader.visibility == View.VISIBLE) { showHome(); return }
+        // Home: require a second press so the app isn't closed by accident.
+        val now = System.currentTimeMillis()
+        if (now - lastBackMs < 2000) {
+            super.onBackPressed()
+        } else {
+            lastBackMs = now
+            toast(L("اضغط رجوع مرة أخرى للخروج", "Press back again to exit"))
         }
     }
 
@@ -1028,6 +1155,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        stopNeon()
         transformer?.cancel()
         tempOut?.delete()
         tempExtra?.delete()
@@ -1767,6 +1895,145 @@ class MainActivity : Activity() {
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
+    }
+
+    // ------------------------------------------------------------------ first-run neon language picker
+    private var langChooser: View? = null
+    private val neonAnims = mutableListOf<android.animation.ValueAnimator>()
+
+    private fun stopNeon() {
+        neonAnims.forEach { it.cancel() }
+        neonAnims.clear()
+    }
+
+    private fun chooseLanguage(code: String) {
+        stopNeon()
+        prefs.edit().putString("lang", code).putBoolean("lang_chosen", true).apply()
+        recreate() // attachBaseContext applies the language and RTL/LTR
+    }
+
+    private fun neonCard(flag: String, name: String, sub: String, color: Int, code: String, delay: Long): View {
+        val r = Color.red(color); val g = Color.green(color); val b = Color.blue(color)
+        val frame = FrameLayout(this)
+        val glow = View(this).apply {
+            background = GradientDrawable().apply {
+                cornerRadius = dp(28).toFloat()
+                setColor(Color.argb(26, r, g, b))
+                setStroke(dp(7), Color.argb(80, r, g, b))
+            }
+        }
+        frame.addView(glow, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        val card = vbox().apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(22).toFloat()
+                setColor(Color.rgb(9, 11, 26))
+                setStroke(dp(2), color)
+            }
+            setPadding(dp(10), dp(20), dp(10), dp(18))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { chooseLanguage(code) }
+        }
+        card.addView(TextView(this).apply { text = flag; textSize = 46f; gravity = Gravity.CENTER })
+        card.addView(TextView(this).apply {
+            text = name
+            textSize = 22f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setTypeface(typeface, Typeface.BOLD)
+            setShadowLayer(dp(10).toFloat(), 0f, 0f, color)
+            setPadding(0, dp(8), 0, 0)
+        })
+        card.addView(TextView(this).apply {
+            text = sub
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setTextColor(color)
+            setShadowLayer(dp(6).toFloat(), 0f, 0f, color)
+        })
+        val lp = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        lp.setMargins(dp(7), dp(7), dp(7), dp(7))
+        frame.addView(card, lp)
+        // pulsing glow
+        neonAnims.add(android.animation.ValueAnimator.ofFloat(0.25f, 1f).apply {
+            duration = 1300
+            startDelay = delay
+            repeatMode = android.animation.ValueAnimator.REVERSE
+            repeatCount = android.animation.ValueAnimator.INFINITE
+            addUpdateListener { glow.alpha = it.animatedValue as Float }
+            start()
+        })
+        return frame
+    }
+
+    private fun showLanguageChooser() {
+        val cyan = Color.rgb(0, 238, 255)
+        val magenta = Color.rgb(255, 46, 205)
+        val content = findViewById<FrameLayout>(android.R.id.content)
+        val overlay = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            isClickable = true // swallow touches
+            setPadding(dp(24), dp(24), dp(24), dp(24))
+            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.rgb(3, 4, 14), Color.rgb(15, 5, 34)))
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+        }
+        val title = TextView(this).apply {
+            text = "VIDEOTOOL"
+            textSize = 34f
+            letterSpacing = 0.18f
+            gravity = Gravity.CENTER
+            setTextColor(cyan)
+            setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+            setShadowLayer(dp(14).toFloat(), 0f, 0f, cyan)
+        }
+        overlay.addView(title)
+        // title slowly cycles cyan <-> magenta
+        neonAnims.add(android.animation.ValueAnimator.ofObject(android.animation.ArgbEvaluator(), cyan, magenta).apply {
+            duration = 2600
+            repeatMode = android.animation.ValueAnimator.REVERSE
+            repeatCount = android.animation.ValueAnimator.INFINITE
+            addUpdateListener {
+                val c = it.animatedValue as Int
+                title.setTextColor(c)
+                title.setShadowLayer(dp(14).toFloat(), 0f, 0f, c)
+            }
+            start()
+        })
+        overlay.addView(TextView(this).apply {
+            text = "by LIGHTOO"
+            textSize = 12f
+            letterSpacing = 0.3f
+            gravity = Gravity.CENTER
+            setTextColor(Color.argb(170, 255, 255, 255))
+            setPadding(0, dp(4), 0, dp(34))
+        })
+        overlay.addView(TextView(this).apply {
+            text = "اختر لغتك  •  Choose your language"
+            textSize = 16f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(0, 0, 0, dp(20))
+        })
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row.addView(neonCard("\uD83C\uDDEE\uD83C\uDDF6", "العربية", "Arabic • Iraq", cyan, "ar", 0),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(neonCard("\uD83C\uDDFA\uD83C\uDDF8", "English", "United States", magenta, "en", 650),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        overlay.addView(row)
+        overlay.addView(TextView(this).apply {
+            text = "يمكنك تغييرها لاحقاً من الإعدادات  •  You can change it later in Settings"
+            textSize = 11f
+            gravity = Gravity.CENTER
+            setTextColor(Color.argb(140, 255, 255, 255))
+            setPadding(0, dp(26), 0, 0)
+        })
+        content.addView(overlay, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        langChooser = overlay
     }
 
     // Lightoo branded startup screen. It stays visible while GitHub is checked.
