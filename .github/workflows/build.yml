@@ -3,52 +3,65 @@ on:
   push:
     branches: [main, master]
   workflow_dispatch:
+
 permissions:
   contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
+
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.9
+
+      # Debug APK can always be built. Release signing is optional until secrets exist.
+      - name: Build debug APK
+        run: gradle assembleDebug --no-daemon
+
       - name: Configure release signing key
+        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEY_ALIAS != '' && secrets.ANDROID_KEY_PASSWORD != '' && secrets.ANDROID_STORE_PASSWORD != '' }}
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/videotool-release.jks"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/videotool-release.jks" >> "$GITHUB_ENV"
+          echo "Release signing key configured."
+
+      - name: Build signed release APK
+        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEY_ALIAS != '' && secrets.ANDROID_KEY_PASSWORD != '' && secrets.ANDROID_STORE_PASSWORD != '' }}
+        env:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
-        run: |
-          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/videotool-release.jks"
-            echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/videotool-release.jks" >> "$GITHUB_ENV"
-            echo "Release signing key configured."
-          else
-            echo "::error::Release signing secrets are missing. Configure ANDROID_KEYSTORE_BASE64, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD and ANDROID_STORE_PASSWORD in GitHub Secrets."
-            exit 1
-          fi
-      - name: Build debug APK
-        run: gradle assembleDebug --no-daemon
-      - name: Build signed release APK
         run: gradle assembleRelease --no-daemon
+
       - name: Read app version
         run: |
           APP_VERSION_CODE=$(grep -oE 'versionCode = [0-9]+' app/build.gradle.kts | grep -oE '[0-9]+')
           echo "APP_VERSION_CODE=$APP_VERSION_CODE" >> "$GITHUB_ENV"
+
       - name: Collect APKs
         run: |
-          mkdir out
+          mkdir -p out
           cp app/build/outputs/apk/debug/app-debug.apk out/VideoTool-debug.apk
-          cp app/build/outputs/apk/release/app-release.apk out/VideoTool-release.apk
+          if [ -f app/build/outputs/apk/release/app-release.apk ]; then
+            cp app/build/outputs/apk/release/app-release.apk out/VideoTool-release.apk
+          fi
           ls -la out
+
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
           name: Build ${{ github.run_number }}
-          body: "VideoTool versionCode: ${{ env.APP_VERSION_CODE }}"
+          body: |
+            VideoTool versionCode: ${{ env.APP_VERSION_CODE }}
+            Signed release APK is included only when signing secrets are configured.
           files: out/*.apk
