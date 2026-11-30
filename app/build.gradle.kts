@@ -37,10 +37,11 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            if (!hasReleaseSigning) {
-                throw GradleException("Release signing is required. Configure ANDROID_KEYSTORE_PATH, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD and ANDROID_STORE_PASSWORD.")
+            // Keep debug builds working when release-signing secrets are not configured.
+            // The CI workflow builds a signed release only when all signing secrets exist.
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
             }
-            signingConfig = signingConfigs.getByName("release")
         }
     }
 
