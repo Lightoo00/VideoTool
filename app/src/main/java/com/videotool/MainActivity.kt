@@ -323,7 +323,7 @@ class MainActivity : Activity() {
             setHintTextColor(muted)
             setTextColor(ink)
             textSize = 14f
-            singleLine = true
+            isSingleLine = true
             inputType = InputType.TYPE_CLASS_TEXT
             background = rounded(panelSoft, 12)
             setPadding(dp(13), dp(10), dp(13), dp(10))
