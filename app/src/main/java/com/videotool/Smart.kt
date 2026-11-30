@@ -144,7 +144,7 @@ fun saveOutput(
     ctx: Context,
     file: File,
     mime: String,
-    isVideo: Boolean,
+    kind: Int, // 0 = video, 1 = audio, 2 = image
     ext: String,
     customName: String? = null,
 ): Boolean {
@@ -156,7 +156,7 @@ fun saveOutput(
         .take(48)
         .ifBlank { "VideoTool_${System.currentTimeMillis()}" }
     val name = "$safeBase.$ext"
-    val dirType = if (isVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_MUSIC
+    val dirType = when (kind) { 0 -> Environment.DIRECTORY_MOVIES; 1 -> Environment.DIRECTORY_MUSIC; else -> Environment.DIRECTORY_PICTURES }
     if (Build.VERSION.SDK_INT >= 29) {
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
@@ -164,7 +164,7 @@ fun saveOutput(
             put(MediaStore.MediaColumns.RELATIVE_PATH, "$dirType/VideoTool")
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
-        val coll = if (isVideo) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+        val coll = when (kind) { 0 -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI; 1 -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI; else -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI }
         val resolver = ctx.contentResolver
         val out = resolver.insert(coll, values) ?: return false
         resolver.openOutputStream(out)?.use { os -> file.inputStream().use { it.copyTo(os) } } ?: return false

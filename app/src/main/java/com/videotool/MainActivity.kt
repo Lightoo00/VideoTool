@@ -39,6 +39,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import android.media.MediaMuxer
 import android.net.Uri
 import androidx.core.content.FileProvider
 import java.io.BufferedInputStream
@@ -72,7 +73,11 @@ class MainActivity : Activity() {
     private var src: SrcInfo? = null
     private var startMs = 0L
     private var endMs = 0L
-    private var outType = 0          // 0 = video MP4, 1 = audio M4A, 2 = audio WAV
+    private var convKey = "mp4_h264"  // selected output format of the Convert tool
+    private var convVq = 1            // convert video quality: 0 high, 1 medium, 2 small
+    private var gifIdx = 1            // gif width: 0 = 320, 1 = 480, 2 = 640
+    private var srcExt = ""
+    private var pendingNote = ""
     private var cropIdx = 0
     private var planMode = 0         // 0 = smart, 1 = target size, 2 = manual
     private var targetMb = 25f
@@ -80,15 +85,31 @@ class MainActivity : Activity() {
     private var manualBr = 1
     private var enhance = 0          // 0 off, 1 light, 2 strong
     private var audioClean = false
-    private var fast = false
     private var hevc = false
     private var audioKbps = 128
     private var busy = false
     @Volatile private var cancelled = false
     private var transformer: Transformer? = null
     private var tempOut: File? = null
+    private var tempExtra: File? = null
 
     private val weak by lazy { isWeakDevice(this) }
+
+    private val vFormats: List<Pair<String, String>> by lazy {
+        val l = mutableListOf("mp4_h264" to "MP4 (H.264)")
+        if (hevcOk) l.add("mp4_h265" to "MP4 (H.265)")
+        l.add("mp4_mute" to "MP4 بدون صوت")
+        if (Build.VERSION.SDK_INT >= 26) l.add("3gp" to "3GP")
+        l.add("gif" to "GIF متحرك")
+        l
+    }
+    private val aFormats: List<Pair<String, String>> by lazy {
+        val l = mutableListOf("m4a" to "M4A (AAC)", "aac" to "AAC (ADTS)")
+        if (opusSupported()) l.add("opus" to "OGG (Opus)")
+        l.add("wav" to "WAV")
+        l.add("aiff" to "AIFF")
+        l
+    }
     private val hevcOk by lazy { hasEncoder("video/hevc") }
 
     private lateinit var videoView: PlayerView
@@ -115,7 +136,6 @@ class MainActivity : Activity() {
     private lateinit var cancelBtn: Button
     private lateinit var mediaBox: LinearLayout
     // One self-contained options panel per tool.
-    private lateinit var formatBox: LinearLayout
     private lateinit var timeBox: LinearLayout
     private lateinit var panelTrim: LinearLayout
     private lateinit var panelCompress: LinearLayout
@@ -124,14 +144,17 @@ class MainActivity : Activity() {
     private lateinit var gTarget: LinearLayout
     private lateinit var gManual: LinearLayout
     private lateinit var gM4a: LinearLayout
-    private lateinit var fastBox: CheckBox
+    private lateinit var gVq: LinearLayout
+    private lateinit var gGif: LinearLayout
+    private lateinit var vFmtBox: LinearLayout
+    private lateinit var videoFmtChips: Chips
+    private lateinit var audioFmtChips: Chips
     private val cleanBoxes = mutableListOf<CheckBox>()
     private lateinit var cropChips: Chips
     private lateinit var planChips: Chips
     private var codecChips: Chips? = null
     private lateinit var enhanceChips: Chips
     private lateinit var enhanceImageBox: LinearLayout
-    private lateinit var typeChips: Chips
     private lateinit var startCtl: TimeCtl
     private lateinit var endCtl: TimeCtl
 
@@ -229,11 +252,12 @@ class MainActivity : Activity() {
                 })
             }
             rg.check(ids[initial])
-            rg.setOnCheckedChangeListener { _, id -> onSel(ids.indexOf(id)) }
+            rg.setOnCheckedChangeListener { _, id -> val i = ids.indexOf(id); if (i >= 0) onSel(i) }
             view.addView(rg)
         }
 
         fun select(i: Int) = rg.check(ids[i])
+        fun clear() = rg.clearCheck()
     }
 
     private inner class TimeCtl(val title: String, val isStart: Boolean) {
@@ -564,14 +588,7 @@ class MainActivity : Activity() {
         }
         mediaBox.addView(nameInput, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(50)))
 
-        // ---- convert: output format (only the Convert tool shows it)
-        formatBox = vbox()
-        formatBox.addView(tv("صيغة التصدير", 15f, true))
-        typeChips = Chips(listOf("فيديو MP4", "صوت M4A", "صوت WAV"), 0) { outType = it; refreshUi() }
-        formatBox.addView(typeChips.view)
-        mediaBox.addView(formatBox)
-
-        // ---- shared time range (Trim + Convert)
+        // ---- time range (Trim, and Convert -> GIF)
         timeBox = vbox()
         timeBox.addView(tv("تحديد المقطع", 15f, true))
         startCtl = TimeCtl("البداية", true)
@@ -626,6 +643,7 @@ class MainActivity : Activity() {
         super.onDestroy()
         transformer?.cancel()
         tempOut?.delete()
+        tempExtra?.delete()
         if (::videoView.isInitialized) videoView.player = null
         player?.release()
         player = null
@@ -640,18 +658,10 @@ class MainActivity : Activity() {
         cleanBoxes.add(this)
     }
 
-    /** Trim: fast (lossless) cut toggle. Time range lives in the shared timeBox. */
+    /** Trim: nothing to choose. Time range lives in timeBox; output keeps the source format. */
     private fun buildTrimPanel(): LinearLayout {
         val p = vbox()
-        fastBox = CheckBox(this).apply {
-            text = "قص سريع بدون إعادة ترميز (يحافظ على الجودة)"
-            setTextColor(ink)
-            buttonTintList = ColorStateList.valueOf(accent)
-            isChecked = true
-            setOnCheckedChangeListener { _, c -> fast = c; updateSummary() }
-        }
-        p.addView(fastBox)
-        p.addView(tv("القص السريع يبدأ من أقرب إطار رئيسي. أوقفه إذا أردت قصاً دقيقاً مع إعادة الترميز.", 12f))
+        p.addView(tv("يُحفظ المقطع بنفس صيغة الفيديو الأصلي وبنفس جودته، بدون إعادة ترميز كلما كان ذلك ممكناً. يبدأ القص من أقرب إطار رئيسي قبل النقطة التي حددتها.", 12f))
         return p
     }
 
@@ -704,18 +714,56 @@ class MainActivity : Activity() {
         return p
     }
 
-    /** Convert: M4A quality + audio cleanup. Format chips live in formatBox. */
+    /** Convert: pick any output format for video or audio. */
     private fun buildConvertPanel(): LinearLayout {
         val p = vbox()
+        vFmtBox = vbox()
+        vFmtBox.addView(tv("تحويل إلى فيديو", 15f, true))
+        videoFmtChips = Chips(vFormats.map { it.second }, 0) { i -> setConvKey(vFormats[i].first, true) }
+        vFmtBox.addView(videoFmtChips.view)
+        p.addView(vFmtBox)
+
+        p.addView(tv("تحويل إلى صوت (أو استخراج الصوت من الفيديو)", 15f, true))
+        audioFmtChips = Chips(aFormats.map { it.second }, 0) { i -> setConvKey(aFormats[i].first, false) }
+        audioFmtChips.clear()
+        p.addView(audioFmtChips.view)
+
+        gVq = vbox()
+        gVq.addView(tv("جودة الفيديو", 15f, true))
+        gVq.addView(Chips(listOf("عالية (قريبة من الأصل)", "متوسطة", "صغيرة الحجم"), 1) {
+            convVq = it
+            updateSummary()
+        }.view)
+        p.addView(gVq)
+
         gM4a = vbox()
-        gM4a.addView(tv("جودة الصوت AAC", 15f, true))
+        gM4a.addView(tv("جودة الصوت (kbps)", 15f, true))
         gM4a.addView(Chips(listOf("64 kbps", "128 kbps", "192 kbps", "256 kbps"), 1) {
             audioKbps = listOf(64, 128, 192, 256)[it]
             updateSummary()
         }.view)
         p.addView(gM4a)
-        p.addView(cleanCheck("تنظيف الصوت (تقليل الهمهمة والضوضاء الخفيفة)"))
+
+        gGif = vbox()
+        gGif.addView(tv("حجم الـ GIF", 15f, true))
+        gGif.addView(Chips(listOf("صغير 320", "متوسط 480", "كبير 640"), 1) {
+            gifIdx = it
+            updateSummary()
+        }.view)
+        p.addView(gGif)
         return p
+    }
+
+    private fun setConvKey(key: String, fromVideoGroup: Boolean) {
+        convKey = key
+        if (fromVideoGroup) audioFmtChips.clear() else videoFmtChips.clear()
+        if (key != "gif") {
+            val dur = src?.durMs ?: 0L
+            startMs = 0L
+            endMs = dur
+            if (src != null) { startCtl.refresh(); endCtl.refresh() }
+        }
+        refreshUi()
     }
 
     /** Enhance: picture enhancement (video only) + audio cleanup. */
@@ -744,17 +792,21 @@ class MainActivity : Activity() {
         }
         (editorHeader.getChildAt(1) as TextView).text = heading
         // Every tool starts from its own clean defaults.
-        outType = if (key == "convert") 1 else 0
         audioClean = false
         cleanBoxes.forEach { it.isChecked = false }
         cropChips.select(0)
         planChips.select(0)
         codecChips?.select(0)
         enhanceChips.select(if (key == "enhance") 1 else 0)
-        fastBox.isChecked = true
-        fast = key == "trim"
         enhance = if (key == "enhance") 1 else 0
         hevc = false
+        src?.let {
+            startMs = 0L
+            endMs = it.durMs
+            startCtl.refresh()
+            endCtl.refresh()
+        }
+        if (key == "convert") videoFmtChips.select(0)
         refreshUi()
     }
 
@@ -803,6 +855,8 @@ class MainActivity : Activity() {
         uri = u
         src = s
         val originalName = displayName(u)
+        srcExt = originalName.substringAfterLast('.', "").lowercase()
+            .ifEmpty { extFromMime(contentResolver.getType(u)) }
         nameInput.setText(originalName.substringBeforeLast('.', originalName).take(48))
         startMs = 0L
         endMs = s.durMs
@@ -827,7 +881,7 @@ class MainActivity : Activity() {
         if (!s.hasVideo) sb.append("\nملف صوتي: خيارات الفيديو معطلة.")
         infoText.text = sb.toString()
         status("")
-        typeChips.select(if (!s.hasVideo || activeTool == "convert") 1 else 0)
+        if (!s.hasVideo && vFormats.any { it.first == convKey }) audioFmtChips.select(0)
         startCtl.refresh()
         endCtl.refresh()
         refreshUi()
@@ -856,24 +910,30 @@ class MainActivity : Activity() {
     }
 
     private fun refreshUi() {
-        if (src == null) return
+        val s = src ?: return
         val isTrim = activeTool == "trim"
         val isCompress = activeTool == "compress"
         val isConvert = activeTool == "convert"
         val isEnhance = activeTool == "enhance"
-        val video = outType == 0
 
-        formatBox.visibility = if (isConvert) View.VISIBLE else View.GONE
-        timeBox.visibility = if (isTrim || isConvert) View.VISIBLE else View.GONE
-        panelTrim.visibility = if (isTrim && video) View.VISIBLE else View.GONE
-        panelCompress.visibility = if (isCompress && video) View.VISIBLE else View.GONE
+        timeBox.visibility = if (isTrim || (isConvert && convKey == "gif")) View.VISIBLE else View.GONE
+        panelTrim.visibility = if (isTrim) View.VISIBLE else View.GONE
+        panelCompress.visibility = if (isCompress && s.hasVideo) View.VISIBLE else View.GONE
         panelConvert.visibility = if (isConvert) View.VISIBLE else View.GONE
         panelEnhance.visibility = if (isEnhance) View.VISIBLE else View.GONE
-        enhanceImageBox.visibility = if (video) View.VISIBLE else View.GONE
+        enhanceImageBox.visibility = if (s.hasVideo) View.VISIBLE else View.GONE
         gTarget.visibility = if (planMode == 1) View.VISIBLE else View.GONE
         gManual.visibility = if (planMode == 2) View.VISIBLE else View.GONE
-        gM4a.visibility = if (outType == 1) View.VISIBLE else View.GONE
+        vFmtBox.visibility = if (s.hasVideo) View.VISIBLE else View.GONE
+        gVq.visibility = if (convKey in setOf("mp4_h264", "mp4_h265", "mp4_mute", "3gp")) View.VISIBLE else View.GONE
+        gGif.visibility = if (convKey == "gif") View.VISIBLE else View.GONE
+        gM4a.visibility = if (convKey in setOf("m4a", "aac", "opus")) View.VISIBLE else View.GONE
         updateSummary()
+    }
+
+    private fun convVideoBitrate(s: SrcInfo, key: String): Int {
+        val factor = listOf(1.0, 0.6, 0.35)[convVq] * (if (key == "mp4_h265") 0.65 else 1.0)
+        return (maxOf(s.bitrate - 128_000L, 400_000L) * factor).toLong().coerceIn(200_000L, 30_000_000L).toInt()
     }
 
     private fun updateSummary() {
@@ -886,25 +946,47 @@ class MainActivity : Activity() {
             "convert" -> "تحويل الصيغة"
             else -> "تحسين الفيديو"
         }
-        val sb = StringBuilder("المهمة: $taskLabel\nالمدة: ${fmtTimeP(durMs)}\n")
-        when (outType) {
-            0 -> if (fast) {
-                sb.append("قص سريع: بدون إعادة ترميز، يبدأ من أقرب إطار رئيسي. إذا لم يدعمه الملف ننتقل تلقائياً للمعالجة العادية.")
-            } else {
-                val p = currentPlan()
-                val (ow, oh) = outSize(s)
-                val fw = if (p.th > 0) ((ow.toLong() * p.th / oh).toInt() and 1.inv()) else ow
-                val fh = if (p.th > 0) p.th else oh
-                val est = ((p.vb + 96_000L) * durS / 8f).toLong()
-                sb.append("الناتج: ${fw}x$fh • ${p.vb / 1000} kbps • ${if (hevc) "H.265" else "H.264"} • ≈ ${fmtSize(est)}")
-                if (p.note.isNotEmpty()) sb.append("\n${p.note}")
-                if (s.bitrate in 1..1_200_000 && planMode == 0) sb.append("\nالفيديو مضغوط أصلاً، لن يتغير حجمه كثيراً.")
-                if (cropIdx == 0 && enhance == 0 && (startMs > 0 || endMs < s.durMs)) {
-                    sb.append("\nنصيحة: للقص فقط فعّل \"القص السريع\" لتوفير الوقت والجودة.")
+        val sb = StringBuilder("المهمة: $taskLabel\n")
+        when (activeTool) {
+            "trim" -> {
+                sb.append("المدة: ${fmtTimeP(durMs)}\n")
+                val t = muxTargetFor(srcExt, s.hasVideo)
+                if (t != null) {
+                    val est = if (s.durMs > 0) s.sizeBytes * durMs / s.durMs else 0L
+                    sb.append("الناتج: نفس الصيغة (.${t.ext}) وبنفس الجودة ≈ ${fmtSize(est)}")
+                } else {
+                    sb.append("صيغة هذا الملف (.${srcExt.ifEmpty { "؟" }}) لا يمكن قصها مباشرة على الجهاز، سيُحفظ المقطع بصيغة ${if (s.hasVideo) "MP4" else "M4A"}.")
                 }
             }
-            1 -> sb.append("الناتج: M4A (AAC) ${audioKbps} kbps ≈ ${fmtSize((audioKbps * 125L * durMs / 1000))}")
-            else -> sb.append("الناتج: WAV غير مضغوط ≈ ${fmtSize(176_400L * durMs / 1000)} (ستيريو 44.1k)")
+            "convert" -> {
+                val label = (vFormats + aFormats).firstOrNull { it.first == convKey }?.second ?: convKey
+                sb.append("التحويل إلى: $label\n")
+                when (convKey) {
+                    "gif" -> sb.append("المدة: ${fmtTimeP(minOf(durMs, GIF_MAX_SECONDS * 1000L))} (الحد الأقصى $GIF_MAX_SECONDS ثانية) • 10 إطارات/ثانية")
+                    "wav" -> sb.append("غير مضغوط ≈ ${fmtSize(176_400L * s.durMs / 1000)}")
+                    "aiff" -> sb.append("غير مضغوط ≈ ${fmtSize(176_400L * s.durMs / 1000)}")
+                    "m4a", "aac", "opus" -> sb.append("≈ ${fmtSize(audioKbps * 125L * s.durMs / 1000)} عند $audioKbps kbps")
+                    else -> {
+                        val vb = convVideoBitrate(s, convKey)
+                        sb.append("≈ ${fmtSize((vb + 96_000L) * s.durMs / 8000L)} • بنفس الأبعاد الأصلية")
+                    }
+                }
+            }
+            else -> {
+                sb.append("المدة: ${fmtTimeP(durMs)}\n")
+                if (!s.hasVideo) {
+                    sb.append("ملف صوتي: سيُحفظ بصيغة M4A")
+                } else {
+                    val p = currentPlan()
+                    val (ow, oh) = outSize(s)
+                    val fw = if (p.th > 0) ((ow.toLong() * p.th / oh).toInt() and 1.inv()) else ow
+                    val fh = if (p.th > 0) p.th else oh
+                    val est = ((p.vb + 96_000L) * durS / 8f).toLong()
+                    sb.append("الناتج: ${fw}x$fh • ${p.vb / 1000} kbps • ${if (hevc) "H.265" else "H.264"} • ≈ ${fmtSize(est)}")
+                    if (p.note.isNotEmpty()) sb.append("\n${p.note}")
+                    if (s.bitrate in 1..1_200_000 && planMode == 0 && activeTool == "compress") sb.append("\nالفيديو مضغوط أصلاً، لن يتغير حجمه كثيراً.")
+                }
+            }
         }
         summaryText.text = sb.toString()
     }
@@ -920,32 +1002,197 @@ class MainActivity : Activity() {
             toast("اسمح بالتخزين ثم اضغط ابدأ مرة ثانية")
             return
         }
-        if (outType == 0 && !s.hasVideo) { toast("هذا الملف صوتي فقط"); return }
         cancelled = false
-        when (outType) {
-            0 -> exportVideo(fast)
-            1 -> exportM4a()
-            else -> exportWav()
+        pendingNote = ""
+        when (activeTool) {
+            "trim" -> startTrim()
+            "convert" -> startConvert()
+            else -> if (s.hasVideo) exportVideo() else exportM4a(audioKbps)
         }
     }
 
-    private fun clip(useFast: Boolean): MediaItem.ClippingConfiguration {
-        val b = MediaItem.ClippingConfiguration.Builder()
-            .setStartPositionMs(startMs)
-            .setEndPositionMs(endMs)
-        if (useFast) b.setStartsAtKeyFrame(true)
-        return b.build()
-    }
-
-    private fun exportVideo(useFast: Boolean) {
+    // ---- Trim: same format, no re-encode
+    private fun startTrim() {
         val s = src ?: return
         val u = uri ?: return
-        val item = MediaItem.Builder().setUri(u).setClippingConfiguration(clip(useFast)).build()
+        setBusy(true)
+        status("جاري القص بنفس الصيغة والجودة...")
+        val ext = srcExt
+        Thread {
+            val target = muxTargetFor(ext, s.hasVideo)
+            if (target != null) {
+                val out = File(cacheDir, "vt_${System.nanoTime()}.${target.ext}")
+                tempOut = out
+                val ok = muxCopy(this, u, startMs * 1000L, endMs * 1000L, out, target,
+                    { p -> ui.post { progress.progress = (p * 100).toInt() } }, { cancelled })
+                if (cancelled) { out.delete(); return@Thread }
+                if (ok) { finishOk(out, target.ext, target.mime, if (s.hasVideo) 0 else 1); return@Thread }
+                out.delete()
+            }
+            if (ext == "wav" && !s.hasVideo) {
+                val out = File(cacheDir, "vt_${System.nanoTime()}.wav")
+                tempOut = out
+                val ok = decodeToWav(this, u, startMs * 1000L, endMs * 1000L, out,
+                    { p -> ui.post { progress.progress = (p * 100).toInt() } }, { cancelled })
+                if (cancelled) { out.delete(); return@Thread }
+                if (ok) { finishOk(out, "wav", "audio/x-wav", 1); return@Thread }
+                out.delete()
+            }
+            ui.post { if (!cancelled) trimReencode() }
+        }.start()
+    }
+
+    /** Last resort when the container cannot be cut directly: precise cut, saved as MP4 / M4A. */
+    private fun trimReencode() {
+        val s = src ?: return
+        val u = uri ?: return
+        pendingNote = "تعذر القص بنفس الصيغة الأصلية فتم الحفظ بصيغة ${if (s.hasVideo) "MP4" else "M4A"}"
+        if (!s.hasVideo) { exportM4a(192); return }
+        val item = MediaItem.Builder().setUri(u).setClippingConfiguration(clip()).build()
+        val vb = maxOf(s.bitrate - 128_000L, 500_000L).coerceAtMost(30_000_000L).toInt()
+        val tb = Transformer.Builder(this).setEncoderFactory(
+            DefaultEncoderFactory.Builder(this)
+                .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(vb).build())
+                .setEnableFallback(true)
+                .build()
+        )
+        runTransformer(tb, EditedMediaItem.Builder(item).build(), "mp4", "video/mp4", 0, null)
+    }
+
+    // ---- Convert
+    private fun startConvert() {
+        val s = src ?: return
+        when (convKey) {
+            "mp4_h264", "mp4_h265", "mp4_mute", "3gp" -> convertVideo(s)
+            "gif" -> convertGif(s)
+            "m4a" -> exportM4a(audioKbps)
+            "aac" -> exportAac()
+            "wav" -> exportWav()
+            "aiff", "opus" -> exportViaWav(convKey)
+        }
+    }
+
+    private fun convertVideo(s: SrcInfo) {
+        val u = uri ?: return
+        if (!s.hasVideo) { toast("هذا الملف صوتي فقط"); return }
+        val hevcOut = convKey == "mp4_h265"
+        val vb = convVideoBitrate(s, convKey)
+        val edited = EditedMediaItem.Builder(MediaItem.fromUri(u))
+            .setRemoveAudio(convKey == "mp4_mute")
+            .build()
+        val tb = Transformer.Builder(this)
+            .setVideoMimeType(if (hevcOut) MimeTypes.VIDEO_H265 else MimeTypes.VIDEO_H264)
+            .setEncoderFactory(
+                DefaultEncoderFactory.Builder(this)
+                    .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(vb).build())
+                    .setEnableFallback(true)
+                    .build()
+            )
+        if (convKey == "3gp" && Build.VERSION.SDK_INT >= 26) {
+            runTransformer(tb, edited, "mp4", "video/mp4", 0, null) { mp4 ->
+                status("جاري التحويل إلى 3GP...")
+                Thread {
+                    val out = File(cacheDir, "vt_${System.nanoTime()}.3gp")
+                    tempExtra = out
+                    val target = MuxTarget(MediaMuxer.OutputFormat.MUXER_OUTPUT_3GPP, "3gp", "video/3gpp")
+                    val ok = muxCopy(this, Uri.fromFile(mp4), 0L, s.durMs * 1000L + 10_000_000L, out, target,
+                        { }, { cancelled })
+                    mp4.delete()
+                    if (cancelled) { out.delete(); return@Thread }
+                    if (!ok) { out.delete(); ui.post { fail("تعذر إنشاء ملف 3GP على هذا الجهاز") }; return@Thread }
+                    tempExtra = null
+                    finishOk(out, "3gp", "video/3gpp", 0)
+                }.start()
+            }
+        } else {
+            runTransformer(tb, edited, "mp4", "video/mp4", 0, null)
+        }
+    }
+
+    private fun convertGif(s: SrcInfo) {
+        val u = uri ?: return
+        if (!s.hasVideo) { toast("هذا الملف صوتي فقط"); return }
+        val width = listOf(320, 480, 640)[gifIdx]
+        setBusy(true)
+        status("جاري إنشاء GIF...")
+        Thread {
+            val out = File(cacheDir, "vt_${System.nanoTime()}.gif")
+            tempOut = out
+            val ok = videoToGif(this, u, startMs * 1000L, endMs * 1000L, width, out,
+                { p -> ui.post { progress.progress = (p * 100).toInt() } }, { cancelled })
+            if (cancelled) { out.delete(); return@Thread }
+            if (!ok) { out.delete(); ui.post { fail("فشل إنشاء GIF") }; return@Thread }
+            finishOk(out, "gif", "image/gif", 2)
+        }.start()
+    }
+
+    private fun exportAac() {
+        val u = uri ?: return
+        val item = MediaItem.Builder().setUri(u).setClippingConfiguration(clip()).build()
+        val edited = EditedMediaItem.Builder(item).setRemoveVideo(true).build()
+        val tb = Transformer.Builder(this)
+            .setAudioMimeType(MimeTypes.AUDIO_AAC)
+            .setEncoderFactory(
+                DefaultEncoderFactory.Builder(this)
+                    .setRequestedAudioEncoderSettings(AudioEncoderSettings.Builder().setBitrate(audioKbps * 1000).build())
+                    .build()
+            )
+        runTransformer(tb, edited, "m4a", "audio/mp4", 1, null) { m4a ->
+            Thread {
+                val out = File(cacheDir, "vt_${System.nanoTime()}.aac")
+                tempExtra = out
+                val ok = m4aToAdts(m4a, out) { cancelled }
+                m4a.delete()
+                if (cancelled) { out.delete(); return@Thread }
+                if (!ok) { out.delete(); ui.post { fail("فشل التحويل إلى AAC") }; return@Thread }
+                tempExtra = null
+                finishOk(out, "aac", "audio/aac", 1)
+            }.start()
+        }
+    }
+
+    /** AIFF / Opus: decode to a temporary WAV first, then encode it. */
+    private fun exportViaWav(key: String) {
+        val u = uri ?: return
+        val ext = if (key == "opus") "ogg" else "aiff"
+        val mime = if (key == "opus") "audio/ogg" else "audio/aiff"
+        setBusy(true)
+        status("جاري التحويل...")
+        Thread {
+            val wav = File(cacheDir, "vt_${System.nanoTime()}.wav")
+            tempExtra = wav
+            val ok1 = decodeToWav(this, u, startMs * 1000L, endMs * 1000L, wav,
+                { p -> ui.post { progress.progress = (p * 50).toInt() } }, { cancelled })
+            if (cancelled) { wav.delete(); return@Thread }
+            if (!ok1) { wav.delete(); ui.post { fail("فشل التحويل: الصيغة غير مدعومة على هذا الجهاز") }; return@Thread }
+            val out = File(cacheDir, "vt_${System.nanoTime()}.$ext")
+            tempOut = out
+            val prog = { p: Float -> ui.post { progress.progress = 50 + (p * 50).toInt() }; Unit }
+            val ok2 = if (key == "opus") wavToOpus(wav, out, audioKbps, prog) { cancelled }
+                      else wavToAiff(wav, out, prog) { cancelled }
+            wav.delete()
+            tempExtra = null
+            if (cancelled) { out.delete(); return@Thread }
+            if (!ok2) { out.delete(); ui.post { fail("فشل التحويل: هذه الصيغة غير مدعومة على جهازك") }; return@Thread }
+            finishOk(out, ext, mime, 1)
+        }.start()
+    }
+
+    private fun clip(): MediaItem.ClippingConfiguration =
+        MediaItem.ClippingConfiguration.Builder()
+            .setStartPositionMs(startMs)
+            .setEndPositionMs(endMs)
+            .build()
+
+    private fun exportVideo() {
+        val s = src ?: return
+        val u = uri ?: return
+        val item = MediaItem.Builder().setUri(u).setClippingConfiguration(clip()).build()
         val vEffects = mutableListOf<Effect>()
         val aProcs = mutableListOf<AudioProcessor>()
         val tb = Transformer.Builder(this)
 
-        if (!useFast) {
+        run {
             val a = cropOpts[cropIdx].ratio
             if (a != null) {
                 val sr = s.w.toFloat() / s.h
@@ -970,12 +1217,12 @@ class MainActivity : Activity() {
             )
         }
         val edited = EditedMediaItem.Builder(item).setEffects(Effects(aProcs, vEffects)).build()
-        runTransformer(tb, edited, "mp4", "video/mp4", true, if (useFast) ({ exportVideo(false) }) else null)
+        runTransformer(tb, edited, "mp4", "video/mp4", 0, null)
     }
 
-    private fun exportM4a() {
+    private fun exportM4a(kbps: Int) {
         val u = uri ?: return
-        val item = MediaItem.Builder().setUri(u).setClippingConfiguration(clip(false)).build()
+        val item = MediaItem.Builder().setUri(u).setClippingConfiguration(clip()).build()
         val aProcs = mutableListOf<AudioProcessor>()
         if (audioClean) aProcs.add(AudioCleanProcessor())
         val edited = EditedMediaItem.Builder(item)
@@ -986,10 +1233,10 @@ class MainActivity : Activity() {
             .setAudioMimeType(MimeTypes.AUDIO_AAC)
             .setEncoderFactory(
                 DefaultEncoderFactory.Builder(this)
-                    .setRequestedAudioEncoderSettings(AudioEncoderSettings.Builder().setBitrate(audioKbps * 1000).build())
+                    .setRequestedAudioEncoderSettings(AudioEncoderSettings.Builder().setBitrate(kbps * 1000).build())
                     .build()
             )
-        runTransformer(tb, edited, "m4a", "audio/mp4", false, null)
+        runTransformer(tb, edited, "m4a", "audio/mp4", 1, null)
     }
 
     private fun exportWav() {
@@ -1008,7 +1255,7 @@ class MainActivity : Activity() {
                 ui.post { fail("فشل التحويل: الصيغة غير مدعومة على هذا الجهاز") }
                 return@Thread
             }
-            finishOk(out, "wav", "audio/x-wav", false)
+            finishOk(out, "wav", "audio/x-wav", 1)
         }.start()
     }
 
@@ -1017,14 +1264,15 @@ class MainActivity : Activity() {
         edited: EditedMediaItem,
         ext: String,
         mime: String,
-        isVideo: Boolean,
+        kind: Int,
         fallback: (() -> Unit)?,
+        afterwards: ((File) -> Unit)? = null,
     ) {
         val out = File(cacheDir, "vt_${System.nanoTime()}.$ext")
         tempOut = out
         val t = tb.addListener(object : Transformer.Listener {
             override fun onCompleted(composition: Composition, exportResult: ExportResult) {
-                finishOk(out, ext, mime, isVideo)
+                if (afterwards != null) afterwards(out) else finishOk(out, ext, mime, kind)
             }
 
             override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
@@ -1059,20 +1307,22 @@ class MainActivity : Activity() {
         })
     }
 
-    private fun finishOk(out: File, ext: String, mime: String, isVideo: Boolean) {
+    private fun finishOk(out: File, ext: String, mime: String, kind: Int) {
         ui.post { status("جاري الحفظ في المعرض...") }
         val customName = nameInput.text?.toString()
         Thread {
-            val ok = try { saveOutput(this, out, mime, isVideo, ext, customName) } catch (e: Exception) { false }
+            val ok = try { saveOutput(this, out, mime, kind, ext, customName) } catch (e: Exception) { false }
             val size = out.length()
             out.delete()
             val orig = src?.sizeBytes ?: 0L
             ui.post {
                 transformer = null
                 setBusy(false)
-                val folder = if (isVideo) "Movies/VideoTool" else "Music/VideoTool"
+                val folder = when (kind) { 0 -> "Movies/VideoTool"; 1 -> "Music/VideoTool"; else -> "Pictures/VideoTool" }
+                val note = if (pendingNote.isNotEmpty()) "\n$pendingNote" else ""
+                pendingNote = ""
                 status(
-                    if (ok) "تم الحفظ ✓ ($folder)\nالأصلي ${fmtSize(orig)} ← الناتج ${fmtSize(size)}"
+                    if (ok) "تم الحفظ ✓ ($folder)\nالأصلي ${fmtSize(orig)} ← الناتج ${fmtSize(size)}$note"
                     else "فشل الحفظ في المعرض"
                 )
             }
@@ -1091,6 +1341,7 @@ class MainActivity : Activity() {
         transformer?.cancel()
         transformer = null
         tempOut?.delete()
+        tempExtra?.delete()
         setBusy(false)
         status("تم الإلغاء")
     }

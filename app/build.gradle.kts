@@ -17,8 +17,8 @@ android {
         applicationId = "com.videotool"
         minSdk = 21
         targetSdk = 34
-        versionCode = 9
-        versionName = "2.3.4"
+        versionCode = 10
+        versionName = "2.3.5"
     }
 
     signingConfigs {
